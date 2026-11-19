@@ -1,0 +1,8 @@
+gradio>=6.0
+librosa>=0.10
+numpy
+scipy
+soundfile
+sounddevice      # agent and local speaker playback only; not needed on Colab
+matplotlib
+pytest
