@@ -311,56 +311,99 @@ def device_panel(backend: DeviceBackend) -> gr.HTML:
 
 DEVICE_HTML = """
 <div class="dv" data-state="idle">
+ <div class="dv-panel">
+  <i class="dv-screw tl"></i><i class="dv-screw tr"></i><i class="dv-screw bl"></i><i class="dv-screw br"></i>
   <header class="dv-top">
-    <div><span class="dv-mark">Noise to Nocturne</span><span class="dv-model"></span></div>
-    <button class="dv-link dv-full" type="button">Full screen</button>
+    <div class="dv-brand">
+      <span class="dv-mark">Noise to Nocturne</span>
+      <span class="dv-plate"><b>Model</b><span class="dv-model"></span></span>
+    </div>
+    <div class="dv-mic" title="Microphone. The light is on while it listens.">
+      <span class="dv-mic-holes"></span><span class="dv-mic-led"></span><span class="dv-silk">Mic</span>
+    </div>
+    <button class="dv-key dv-key-sm dv-full" type="button">Full screen</button>
   </header>
-  <main class="dv-stage">
-    <button class="dv-orb" type="button" aria-label="Listen">
-      <span class="dv-halo"></span>
-      <svg class="dv-ring" viewBox="0 0 200 200" aria-hidden="true">
-        <circle class="dv-track" cx="100" cy="100" r="92"></circle>
-        <circle class="dv-arc" cx="100" cy="100" r="92"></circle>
-      </svg>
-      <span class="dv-disc"><span class="dv-big">Listen</span><span class="dv-small">tap or press space</span></span>
-    </button>
-    <p class="dv-say" aria-live="polite"></p>
-    <div class="dv-screen">
-      <canvas></canvas>
-      <img alt="">
-      <span class="dv-head"></span>
-      <span class="dv-tag"></span>
-      <span class="dv-empty">Your take and the piano will show up here</span>
+
+  <section class="dv-display" aria-label="Screen">
+    <div class="dv-glass">
+      <div class="dv-status"><span class="dv-status-l"></span><span class="dv-status-r"></span></div>
+      <div class="dv-view">
+        <div class="dv-reel"></div>
+        <div class="dv-frame"><span class="dv-head"></span></div>
+        <div class="dv-live"><canvas></canvas><img alt=""><span class="dv-tag"></span></div>
+        <div class="dv-empty">Your pieces will appear here</div>
+      </div>
+      <p class="dv-say" aria-live="polite"></p>
+      <p class="dv-facts"></p>
     </div>
-    <div class="dv-play">
-      <button class="dv-playbtn" type="button"></button>
-      <span class="dv-facts"></span>
+  </section>
+
+  <section class="dv-voice">
+    <div class="dv-grille">
+      <div class="dv-ring" aria-hidden="true"></div>
+      <button class="dv-orb" type="button" aria-label="Listen"><span class="dv-cap"><span class="dv-icon"></span></span></button>
     </div>
-    <div class="dv-controls">
-      <span class="dv-seg-label dv-change">How much to change it</span>
-      <div class="dv-fader dv-change">
+    <div class="dv-voice-label">
+      <span class="dv-silk dv-silk-lg">Listen · Stop</span>
+      <span class="dv-silk dv-silk-dim dv-hint">or press space</span>
+    </div>
+  </section>
+
+  <section class="dv-deck">
+    <div class="dv-changebox dv-change">
+      <span class="dv-silk">How much to change it</span>
+      <div class="dv-fader">
+        <div class="dv-slot"><span class="dv-slot-glow"></span></div>
+        <div class="dv-ticks"></div>
         <input class="dv-range" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="How much to change it">
-        <div class="dv-ends"><span>Stay close</span><span>All new</span></div>
+        <div class="dv-ends"><span class="dv-silk dv-silk-dim">Stay close</span><span class="dv-silk dv-silk-dim">All new</span></div>
       </div>
-      <span class="dv-readout dv-change"><b class="dv-range-val">0.50</b><small class="dv-t"></small></span>
-      <button class="dv-new" type="button">Something new</button>
+      <div class="dv-lcd">
+        <div class="dv-lcd-row"><b class="dv-range-val">0.50</b><span class="dv-t"></span></div>
+        <div class="dv-words"></div>
+      </div>
     </div>
-    <div class="dv-words dv-change"></div>
-    <div class="dv-shelf">
-      <span class="dv-shelf-label">Recent</span>
-      <div class="dv-shelf-list"></div>
+    <div class="dv-keys">
+      <div class="dv-keywrap">
+        <span class="dv-led dv-play-led"></span>
+        <button class="dv-key dv-big-key dv-playkey" type="button" aria-label="Play"></button>
+        <span class="dv-silk">Play</span>
+      </div>
+      <div class="dv-keywrap">
+        <span class="dv-led dv-new-led"></span>
+        <button class="dv-key dv-big-key dv-new" type="button" aria-label="Something new"></button>
+        <span class="dv-silk">Something<br>new</span>
+      </div>
     </div>
-  </main>
+    <div class="dv-knobwrap">
+      <span class="dv-silk">Recent</span>
+      <div class="dv-dial">
+        <div class="dv-dots"></div>
+        <div class="dv-knob" role="slider" tabindex="0" aria-label="Recent pieces" aria-valuemin="1"
+             aria-valuemax="1" aria-valuenow="1"><span class="dv-knob-cap"></span><i class="dv-knob-mark"></i></div>
+        <span class="dv-knob-shine"></span>
+      </div>
+      <div class="dv-dial-ends"><span class="dv-silk dv-silk-dim">New</span><span class="dv-silk dv-silk-dim">Old</span></div>
+    </div>
+  </section>
+
   <div class="dv-bottom">
-    <div class="dv-left"><button class="dv-link dv-studio" type="button">Open the Studio</button></div>
-    <div class="dv-right">
-      <div class="dv-samp"><span class="dv-seg-label">Sampler</span><div class="dv-seg dv-seg-small" role="radiogroup" aria-label="Sampler"></div></div>
-      <div class="dv-switches">
-        <label class="dv-switch"><input type="checkbox" class="dv-hands"> Hands-free</label>
-        <label class="dv-switch dv-spk-wrap"><input type="checkbox" class="dv-spk"> Computer speaker</label>
+    <div class="dv-switches">
+      <div class="dv-sw dv-samp"></div>
+      <div class="dv-sw">
+        <span class="dv-silk">Hands-free</span>
+        <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-hands"
+          aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
+      </div>
+      <div class="dv-sw dv-spk-wrap">
+        <span class="dv-silk">Play on</span>
+        <label class="dv-sw-body"><span class="dv-sw-pos">Browser</span><input type="checkbox" class="dv-spk"
+          aria-label="Play on this computer's speaker"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">Computer</span></label>
       </div>
     </div>
+    <button class="dv-key dv-key-sm dv-studio" type="button">Open the Studio</button>
   </div>
+ </div>
 </div>
 """
 
@@ -373,95 +416,138 @@ DEVICE_JS = r"""
     strength: 0.5, t0: [], T: null, change_words: [], scratch_words: '', samplers: [], sampler: null,
     sampler_help: '', history_size: 10}, props.config || {});
   const $ = (s) => root.querySelector(s);
-  const orb = $('.dv-orb'), big = $('.dv-big'), small = $('.dv-small'), sayEl = $('.dv-say');
-  const arc = $('.dv-arc'), screen = $('.dv-screen');
-  const canvas = $('.dv-screen canvas'), pic = $('.dv-screen img'), tag = $('.dv-tag'), head = $('.dv-head');
-  const playRow = $('.dv-play'), playBtn = $('.dv-playbtn'), factsEl = $('.dv-facts'), newBtn = $('.dv-new');
-  const range = $('.dv-range'), rangeVal = $('.dv-range-val'), tEl = $('.dv-t'), wordsEl = $('.dv-words');
-  const shelfList = $('.dv-shelf-list'), sampSeg = $('.dv-samp .dv-seg');
-  const hands = $('.dv-hands'), spk = $('.dv-spk'), fullBtn = $('.dv-full');
-  const ARC = 578, SILENCE = 1.6, PREROLL = 0.35, MIN_HEARD = 0.25;
+  const orb = $('.dv-orb'), iconEl = $('.dv-icon'), ringEl = $('.dv-ring');
+  const statusL = $('.dv-status-l'), statusR = $('.dv-status-r'), sayEl = $('.dv-say'), factsEl = $('.dv-facts');
+  const reel = $('.dv-reel'), head = $('.dv-head'), emptyEl = $('.dv-empty');
+  const canvas = $('.dv-live canvas'), sketch = $('.dv-live img'), tag = $('.dv-tag');
+  const playKey = $('.dv-playkey'), playLed = $('.dv-play-led'), newBtn = $('.dv-new'), newLed = $('.dv-new-led');
+  const fader = $('.dv-fader'), range = $('.dv-range'), rangeVal = $('.dv-range-val'), tEl = $('.dv-t');
+  const wordsEl = $('.dv-words'), knob = $('.dv-knob'), dial = $('.dv-dial'), dotsEl = $('.dv-dots');
+  const hands = $('.dv-hands'), spk = $('.dv-spk'), fullBtn = $('.dv-full'), micLed = $('.dv-mic-led');
+  const SILENCE = 1.6, PREROLL = 0.35, MIN_HEARD = 0.25, LEDS = 40;
+  const N = Math.max(2, cfg.history_size), STEP = 270 / (N - 1);      // knob positions over a 270 degree sweep
   const IDLE_WORDS = cfg.guided ? 'Play me a few notes, hum or whistle. I’ll answer on piano.'
-                                : 'This model only writes new pieces. Tap to hear one.';
+                                : 'This model only writes new pieces. Press the big button to hear one.';
   const TOUCH = window.matchMedia && window.matchMedia('(hover: none)').matches;
-  const TEXT = {idle: ['Listen', TOUCH ? 'tap to start' : 'tap or press space'], waiting: ['Ready', 'just start playing'],
-    listening: [null, 'tap to stop'], thinking: [null, 'tap to cancel'], playing: ['Playing', 'tap to stop']};
-  const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.6v10.8L13.2 8z"></path></svg>';
-  const ICON_STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6"></rect></svg>';
+  const svg = (d) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + d + '</svg>';
+  const ICON = {
+    mic: svg('<path d="M8 1.2a2.6 2.6 0 0 0-2.6 2.6v4.1a2.6 2.6 0 0 0 5.2 0V3.8A2.6 2.6 0 0 0 8 1.2z"></path>' +
+             '<path d="M3.6 7.3a.8.8 0 0 1 1.6 0 2.8 2.8 0 0 0 5.6 0 .8.8 0 0 1 1.6 0 4.4 4.4 0 0 1-3.6 4.33v1.67h1.6a.8.8 0 0 1 0 1.6H5.6a.8.8 0 0 1 0-1.6h1.6v-1.67A4.4 4.4 0 0 1 3.6 7.3z"></path>'),
+    stop: svg('<rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.8"></rect>'),
+    cancel: svg('<path d="M4.3 3.1 8 6.8l3.7-3.7 1.2 1.2L9.2 8l3.7 3.7-1.2 1.2L8 9.2l-3.7 3.7-1.2-1.2L6.8 8 3.1 4.3z"></path>'),
+    play: svg('<path d="M4.6 2.5v11l8.6-5.5z"></path>'),
+    spark: svg('<path d="M8 1.5c.4 3 1.6 5.2 6.5 6.5-4.9 1.3-6.1 3.5-6.5 6.5-.4-3-1.6-5.2-6.5-6.5C6.4 6.7 7.6 4.5 8 1.5z"></path>'),
+  };
+  const ORB_LABEL = {idle: 'Listen', waiting: 'Start recording now', listening: 'Stop recording',
+                     thinking: 'Cancel', playing: 'Stop playing'};
 
-  let state = 'idle', job = null, seen = 0, thinkingWords = '';
-  let items = [], current = null, playing = null;       // kept pieces (newest first), the one on show, the one playing
+  let state = 'idle', job = null, seen = 0, thinkingWords = '', frac = 0, scratchJob = false, waitingStudio = false;
+  let items = [], sel = 0, playing = null, playStart = 0, invite = false;     // kept pieces, newest first
   const samplers = cfg.samplers || [];
   let sampler = cfg.sampler || (samplers[0] && samplers[0][0]) || null;
-  let mic = null, rec = null, level = -90, levels = [], raf = 0, lastPush = 0;
-  let playTimer = 0, player = null;
+  let mic = null, rec = null, level = -90, levels = [], raf = 0, lastPush = 0, smooth = 0;
+  let playTimer = 0, player = null, drag = null, wheelAcc = 0;
+  const slides = new Map(), leds = [];
 
   // ---- setup -----------------------------------------------------------------------------
   const modelEl = $('.dv-model');
-  modelEl.textContent = cfg.trained ? cfg.model : 'demo sound: no trained model loaded';
+  modelEl.textContent = cfg.trained ? cfg.model : 'demo sound, no trained model loaded';
   modelEl.classList.toggle('demo', !cfg.trained);
+  for (let i = 0; i < LEDS; i++) {
+    const led = document.createElement('i');
+    led.style.setProperty('--a', (i * 360 / LEDS) + 'deg');
+    ringEl.appendChild(led);
+    leds.push(led);
+  }
+  for (let i = 0; i < N; i++) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'dv-dot'; b.tabIndex = -1; b.dataset.i = String(i);
+    b.setAttribute('aria-label', 'Piece ' + (i + 1));
+    b.style.setProperty('--a', (-135 + i * STEP) + 'deg');
+    dotsEl.appendChild(b);
+  }
+  const ticks = $('.dv-ticks');
+  for (let i = 0; i <= 10; i++) {
+    const t = document.createElement('i');
+    if (i % 5 === 0) t.className = 'big';
+    t.style.left = (i * 10) + '%';
+    ticks.appendChild(t);
+  }
+  newBtn.innerHTML = ICON.spark;
+  $('.dv-hint').textContent = TOUCH ? 'tap to start' : 'or press space';
   range.value = String(cfg.strength);
   if (!cfg.guided) root.querySelectorAll('.dv-change').forEach((el) => { el.style.display = 'none'; });
   showStrength();
-  if (samplers.length > 1) {
-    sampSeg.innerHTML = samplers.map((m) => '<button type="button" role="radio" data-sampler="' + esc(m[0]) + '">' + esc(m[1]) + '</button>').join('');
-    if (cfg.sampler_help) $('.dv-samp').title = cfg.sampler_help;
-  } else {
-    $('.dv-samp').style.display = 'none';
-  }
-  markSampler();
+  buildSampler();
   spk.checked = !!cfg.speaker;
   if (!cfg.speaker) $('.dv-spk-wrap').style.display = 'none';
+  setKnob(knobAngle(0), false);
   setState('idle', IDLE_WORDS);
-  renderCurrent();
-  renderShelf();
   server.device_history({}).then((list) => {
     if (!Array.isArray(list) || !list.length || items.length) return;
-    items = list;
-    current = items[0];
-    renderCurrent();
-    renderShelf();
-    if (state === 'idle') showPic(current.picture, 'piano');
+    items = list.slice(0, N);
+    sel = 0;
+    syncReel(true);
+    refresh();
   }).catch(() => {});
-  setInterval(() => { if (items.length) renderShelf(); }, 30000);    // keeps "3 min ago" current
+  setInterval(() => { if (items.length) { syncCaptions(); updateStatus(); renderDial(); } }, 30000);
 
   function esc(v) {
     return String(v).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   }
+  function cur() { return items[sel] || null; }
+  function busy() { return state === 'listening' || state === 'thinking'; }
   function t0Of(v) {
     const t = cfg.t0 && cfg.t0[Math.round(v * 100)];
     return (t === null || t === undefined) ? null : t;
   }
   function showStrength() {
     const v = Number(range.value);
-    range.style.setProperty('--v', (100 * v).toFixed(1) + '%');
+    fader.style.setProperty('--v', (100 * v).toFixed(1) + '%');
     rangeVal.textContent = v.toFixed(2);
     const t = t0Of(v);
     tEl.textContent = t === null ? '' : 't₀ = ' + t + (cfg.T ? ' of ' + cfg.T : '');
     const w = (cfg.change_words || []).find((x) => v <= x[0]);
     wordsEl.textContent = v >= 1 ? cfg.scratch_words : (w ? w[1] : '');
   }
-  function markSampler() {
-    sampSeg.querySelectorAll('button').forEach((b) => {
-      const on = b.dataset.sampler === sampler;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-checked', on ? 'true' : 'false');
-    });
+  function buildSampler() {
+    const box = $('.dv-samp');
+    if (samplers.length === 2) {
+      box.innerHTML = '<span class="dv-silk">Sampler</span><label class="dv-sw-body"><span class="dv-sw-pos">' +
+        esc(samplers[0][1]) + '</span><input type="checkbox" class="dv-samp-input" aria-label="Sampler: ' +
+        esc(samplers[1][1]) + ' when on"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span>' +
+        '<span class="dv-sw-pos">' + esc(samplers[1][1]) + '</span></label>';
+      const input = box.querySelector('input');
+      input.checked = sampler === samplers[1][0];
+      input.addEventListener('change', () => { sampler = samplers[input.checked ? 1 : 0][0]; });
+    } else if (samplers.length > 2) {
+      box.innerHTML = '<span class="dv-silk">Sampler</span><div class="dv-sampkeys">' + samplers.map((m) =>
+        '<button type="button" class="dv-key dv-key-sm" data-sampler="' + esc(m[0]) + '">' + esc(m[1]) + '</button>').join('') + '</div>';
+      const mark = () => box.querySelectorAll('button').forEach((b) => b.classList.toggle('down', b.dataset.sampler === sampler));
+      box.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { sampler = b.dataset.sampler; mark(); } });
+      mark();
+    } else {
+      box.style.display = 'none';
+    }
+    if (cfg.sampler_help) box.title = cfg.sampler_help;
   }
   function say(words, err) { sayEl.textContent = words || ''; sayEl.classList.toggle('err', !!err); }
   function setState(s, words, err) {
+    const was = state;
     state = s;
     root.dataset.state = s;
-    const t = TEXT[s];
-    if (t[0] !== null) big.textContent = t[0];
-    small.textContent = t[1];
+    iconEl.innerHTML = (s === 'listening' || s === 'playing') ? ICON.stop : s === 'thinking' ? ICON.cancel : ICON.mic;
+    orb.setAttribute('aria-label', ORB_LABEL[s]);
+    micLed.classList.toggle('on', s === 'waiting' || s === 'listening');
+    const meter = (x) => x === 'waiting' || x === 'listening';
+    if (meter(s) && !meter(was)) { levels = []; hideSketch(); clearCanvas(); }
+    if (s !== 'playing') head.classList.remove('on');
     if (words !== undefined) say(words, err);
-    newBtn.disabled = (s === 'listening' || s === 'thinking');
-    if (s === 'waiting' || s === 'listening') startMeter();
-    if (s === 'idle') { if (current && current.picture) showPic(current.picture, 'piano'); else clearScreen(); }
+    refresh();
+    loop();
   }
   function fmt(sec) {
-    const s = Math.max(0, Math.round(sec));
+    const s = Math.max(0, Math.round(sec || 0));
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   }
   function ago(when) {
@@ -472,29 +558,148 @@ DEVICE_JS = r"""
     if (s < 86400) return Math.floor(s / 3600) + ' h ago';
     return new Date(when * 1000).toLocaleDateString();
   }
-  function setArc(f) { arc.style.strokeDashoffset = String(ARC * (1 - Math.max(0, Math.min(1, f)))); }
+  function elapsed() {
+    if (!playing) return 0;
+    const t = player ? player.currentTime : (performance.now() - playStart) / 1000;
+    return Math.max(0, Math.min(playing.duration, t || 0));
+  }
+  function pieceWords(p) {
+    return (p.scratch ? 'Something new' : 'Your take on piano') + ', from ' + ago(p.when) + '. Press PLAY to hear it.';
+  }
+  function describe(p) {
+    const parts = [p.scratch ? 'something new' : 'your take, change ' + Number(p.strength).toFixed(2) +
+                   (p.t0 !== null && p.t0 !== undefined ? ' (t₀ = ' + p.t0 + ')' : '')];
+    if (p.seed !== null && p.seed !== undefined) parts.push('seed ' + p.seed);
+    if (p.match !== null && p.match !== undefined) parts.push('note match ' + Number(p.match).toFixed(2));
+    if (p.sampler && samplers.length > 1) parts.push(String(p.sampler).toLowerCase() + ' sampler');
+    if (p.seconds !== null && p.seconds !== undefined) parts.push('made in ' + Number(p.seconds).toFixed(1) + ' s');
+    return parts;
+  }
 
-  // ---- screen ----------------------------------------------------------------------------
+  // ---- what the panel shows --------------------------------------------------------------
+  function refresh() { updateStatus(); renderKeys(); renderDial(); renderFacts(); placeSlides(false); }
+  function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+  function updateStatus() {
+    const p = cur(), pos = items.length ? 'Recent ' + (sel + 1) + ' / ' + items.length : '';
+    let l = '', r = '';
+    if (state === 'idle') { l = pos; r = items.length > 1 ? 'Turn Recent to browse' : ''; }
+    else if (state === 'waiting') { l = '● Hands-free, listening'; r = pos; }
+    else if (state === 'listening') { l = '● Recording'; r = rec ? fmt(Math.floor(rec.len)) : '0:00'; }
+    else if (state === 'thinking') {
+      l = waitingStudio ? 'Waiting for the Studio' : scratchJob ? 'Writing' : 'Composing';
+      r = Math.round(100 * frac) + '%';
+    } else if (state === 'playing' && playing) {
+      l = '▶ Playing' + (pos ? ' · ' + (sel + 1) + ' / ' + items.length : '');
+      r = fmt(elapsed()) + ' / ' + fmt(playing.duration);
+    }
+    setText(statusL, l);
+    setText(statusR, r);
+  }
+  function renderKeys() {
+    const p = cur(), on = !!(playing && p && playing.id === p.id), can = !!p && !busy();
+    playKey.innerHTML = on ? ICON.stop : ICON.play;
+    playKey.classList.toggle('down', on);
+    playKey.setAttribute('aria-label', on ? 'Stop' : p ? 'Play the piece on screen' : 'Nothing to play yet');
+    playLed.classList.toggle('on', on);
+    playLed.classList.toggle('ready', !on && can);
+    playLed.classList.toggle('pulse', !on && can && invite);
+    newLed.classList.toggle('on', state === 'thinking' && scratchJob);
+    newBtn.classList.toggle('down', state === 'thinking' && scratchJob);
+  }
+  function renderFacts() {
+    const p = cur();
+    setText(factsEl, p ? describe(p).join('  ·  ') : '');
+  }
+
+  // ---- the Recent dial and the reel on the screen ------------------------------------------
+  function knobAngle(i) { return -135 + i * STEP; }
+  function setKnob(angle, animate) {
+    knob.style.transition = animate ? '' : 'none';
+    knob.style.setProperty('--rot', angle.toFixed(1) + 'deg');
+  }
+  function renderDial() {
+    dotsEl.querySelectorAll('.dv-dot').forEach((d, i) => {
+      d.classList.toggle('has', i < items.length);
+      d.classList.toggle('sel', i === sel && i < items.length);
+    });
+    const p = cur();
+    knob.setAttribute('aria-valuemax', String(Math.max(1, items.length)));
+    knob.setAttribute('aria-valuenow', String(Math.min(sel + 1, Math.max(1, items.length))));
+    knob.setAttribute('aria-valuetext', p ? 'Piece ' + (sel + 1) + ' of ' + items.length + ': ' +
+      (p.scratch ? 'something new' : 'your take') + ', ' + ago(p.when) : 'No pieces yet');
+    dial.classList.toggle('empty', !items.length);
+  }
+  function select(i, opts) {
+    opts = opts || {};
+    if (!items.length) return;
+    i = Math.max(0, Math.min(items.length - 1, i));
+    if (i === sel) { if (!opts.dragging) setKnob(knobAngle(sel), true); return; }
+    if (playing) stopAndRest(null);                 // turning the dial stops what is playing
+    sel = i;
+    invite = false;
+    if (!opts.dragging) setKnob(knobAngle(sel), true);
+    if (!busy()) say(pieceWords(cur()));
+    refresh();
+  }
+  function syncReel(instant) {
+    const ids = new Set(items.map((p) => p.id));
+    for (const [id, el] of slides) if (!ids.has(id)) { el.remove(); slides.delete(id); }
+    items.forEach((p) => {
+      if (slides.has(p.id)) return;
+      const el = document.createElement('div');
+      el.className = 'dv-slide';
+      el.innerHTML = (p.picture ? '<img alt="" src="' + p.picture + '">' : '') +
+        '<span class="dv-slide-cap"><b></b><small></small></span>';
+      if (!instant) {                                // a new piece slides in from the left
+        el.style.transition = 'none';
+        el.style.transform = 'translateX(-125%) scale(.84)';
+        el.style.opacity = '0';
+      }
+      reel.appendChild(el);
+      slides.set(p.id, el);
+      if (!instant) { void el.offsetWidth; el.style.transition = ''; }
+    });
+    syncCaptions();
+    placeSlides(instant);
+  }
+  function syncCaptions() {
+    items.forEach((p) => {
+      const el = slides.get(p.id);
+      if (!el) return;
+      el.querySelector('b').textContent = (p.scratch ? 'Something new' : 'Your take') + ' · ' + fmt(p.duration);
+      el.querySelector('small').textContent = ago(p.when);
+    });
+  }
+  function placeSlides(instant) {
+    items.forEach((p, i) => {
+      const el = slides.get(p.id);
+      if (!el) return;
+      const d = i - sel, a = Math.abs(d);
+      if (instant) el.style.transition = 'none';
+      el.style.transform = d === 0 ? 'translateX(0) scale(1)'
+                                   : 'translateX(' + (Math.sign(d) * (a === 1 ? 86 : 125)) + '%) scale(.84)';
+      el.style.opacity = d === 0 ? '1' : a === 1 ? '.3' : '0';
+      el.style.zIndex = String(20 - a);
+      el.classList.toggle('cur', d === 0);
+    });
+    if (instant) { void reel.offsetWidth; slides.forEach((el) => { el.style.transition = ''; }); }
+    emptyEl.classList.toggle('on', !items.length);
+  }
+
+  // ---- the live layer: level meter while listening, the model's sketch while composing ------
   function clearCanvas() {
     const g = canvas.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
   }
-  function showPic(url, label) {
+  function showSketch(url, label) {
     if (!url) return;
-    pic.src = url;
-    pic.classList.add('on');
-    screen.classList.add('has');
+    sketch.src = url;
+    sketch.classList.add('on');
     tag.textContent = label || '';
     clearCanvas();
   }
-  function clearScreen() {
-    pic.classList.remove('on');
-    head.classList.remove('on');
-    screen.classList.remove('has');
-    tag.textContent = '';
-    clearCanvas();
-  }
+  function hideSketch() { sketch.classList.remove('on'); tag.textContent = ''; }
   function sweep(d) {
     head.style.transition = 'none';
     head.style.left = '0px';
@@ -503,25 +708,44 @@ DEVICE_JS = r"""
     head.style.transition = 'left ' + d + 's linear';
     head.style.left = 'calc(100% - 2px)';
   }
-  function startMeter() {
-    if (raf) return;
-    levels = [];
-    pic.classList.remove('on');
-    head.classList.remove('on');
-    screen.classList.add('has');
-    const loop = (now) => {
-      raf = 0;
-      if (state !== 'waiting' && state !== 'listening') { orb.style.setProperty('--lvl', '0'); return; }
-      draw(now);
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-  }
-  function draw(now) {
+  function loop() { if (!raf) raf = requestAnimationFrame(tick); }
+  function tick(now) {
+    raf = 0;
+    const meter = state === 'waiting' || state === 'listening';
     const norm = Math.max(0, Math.min(1, (level + 62) / 48));
-    orb.style.setProperty('--lvl', norm.toFixed(3));
-    tag.textContent = state === 'listening' ? 'your take' : '';
-    if (state === 'listening' && rec) big.textContent = fmt(Math.floor(rec.len));
+    smooth = meter ? Math.max(norm, smooth - 0.035) : 0;
+    orb.style.setProperty('--lvl', smooth.toFixed(3));
+    if (meter) drawMeter(now, norm);
+    drawRing(now);
+    if (state === 'listening' || state === 'playing') updateStatus();
+    if (state !== 'idle') raf = requestAnimationFrame(tick);
+  }
+  function drawRing(now) {
+    const lit = new Array(LEDS).fill(0);
+    if (state === 'waiting' || state === 'listening') {            // fills up from the bottom with the sound
+      const reach = smooth * 180;
+      for (let i = 0; i < LEDS; i++) if (Math.abs(180 - i * 360 / LEDS) <= reach) lit[i] = 1;
+      if (state === 'waiting') {
+        const h = Math.floor(now / 70) % LEDS;
+        lit[h] = 2;
+        lit[(h + LEDS - 1) % LEDS] = Math.max(1, lit[(h + LEDS - 1) % LEDS]);
+      }
+    } else if (state === 'thinking') {                            // progress, clockwise from the top
+      const n = Math.min(LEDS, Math.floor(frac * LEDS));
+      for (let i = 0; i < n; i++) lit[i] = 1;
+      if (n < LEDS) lit[n] = (now % 600) < 300 ? 2 : 0;
+    } else if (state === 'playing' && playing) {
+      const n = Math.min(LEDS, Math.round(elapsed() / Math.max(0.1, playing.duration) * LEDS));
+      for (let i = 0; i < n; i++) lit[i] = 1;
+      if (n < LEDS) lit[n] = 2;
+    }
+    for (let i = 0; i < LEDS; i++) {
+      const v = String(lit[i]);
+      if (leds[i].dataset.l !== v) leds[i].dataset.l = v;
+    }
+  }
+  function drawMeter(now, norm) {
+    if (state === 'listening' && rec) tag.textContent = 'your take';
     if (now - lastPush > 45) { levels.push(norm); lastPush = now; }
     const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
@@ -534,9 +758,12 @@ DEVICE_JS = r"""
     g.clearRect(0, 0, w, h);
     const step = 5, n = Math.floor(w / step);
     while (levels.length > n) levels.shift();
-    g.fillStyle = state === 'listening' ? 'rgba(255,128,108,0.9)' : 'rgba(95,211,141,0.5)';
+    const listening = state === 'listening';
+    g.fillStyle = listening ? 'rgba(255,120,98,0.92)' : 'rgba(111,227,154,0.75)';
+    g.shadowColor = listening ? 'rgba(255,90,70,0.6)' : 'rgba(90,220,140,0.5)';
+    g.shadowBlur = 6;
     for (let i = 0; i < levels.length; i++) {
-      const bh = Math.max(2, levels[i] * (h - 22));
+      const bh = Math.max(2, levels[i] * (h - (listening ? 26 : 8)));
       g.fillRect(w - (levels.length - i) * step, (h - bh) / 2, 2.5, bh);
     }
   }
@@ -574,7 +801,7 @@ DEVICE_JS = r"""
     let words = 'I can’t reach the microphone.';
     if (name === 'Insecure') words = 'The microphone only works on localhost or an https link.';
     else if (name === 'NotAllowedError' || name === 'SecurityError') words = 'The microphone is blocked. Allow it in the browser’s address bar, then tap again.';
-    else if (name === 'NotFoundError') words = 'No microphone found. Plug one in, or tap “Something new”.';
+    else if (name === 'NotFoundError') words = 'No microphone found. Plug one in, or press SOMETHING NEW.';
     hands.checked = false;
     setState('idle', words, true);
   }
@@ -662,12 +889,12 @@ DEVICE_JS = r"""
   // ---- composing -------------------------------------------------------------------------
   async function compose(pcm, rate) {
     stopPlayback();
-    const scratch = !pcm || Number(range.value) >= 1;
-    thinkingWords = scratch ? 'Writing something new…' : 'Turning that into piano…';
+    invite = false;
+    scratchJob = !pcm || Number(range.value) >= 1;
+    thinkingWords = scratchJob ? 'Writing something new…' : 'Turning that into piano…';
+    frac = 0; waitingStudio = false;
+    hideSketch(); clearCanvas();
     setState('thinking', thinkingWords);
-    big.textContent = '0%';
-    setArc(0);
-    clearScreen();
     let r;
     try {
       r = await server.device_start({pcm: pcm || null, rate: rate || 0, strength: pcm ? Number(range.value) : 1,
@@ -675,8 +902,9 @@ DEVICE_JS = r"""
     } catch (e) { return failed(e); }
     if (!r || r.error) return (r && r.error === 'quiet') ? quietTake() : failed(r && r.message);
     job = r.job; seen = 0;
-    if (r.picture) showPic(r.picture, 'your take');
-    if (r.waiting) say('Waiting for the Studio to finish…');
+    if (r.picture) showSketch(r.picture, 'your take');
+    if (r.waiting) { waitingStudio = true; say('Waiting for the Studio to finish…'); }
+    updateStatus();
     poll(job);
   }
   async function poll(id) {
@@ -685,17 +913,21 @@ DEVICE_JS = r"""
     try { r = await server.device_poll({job: id, seen}); } catch (e) { if (id === job) failed(e); return; }
     if (id !== job) return;
     if (r.state === 'waiting' || r.state === 'working') {
-      big.textContent = Math.round(100 * (r.fraction || 0)) + '%';
-      setArc(r.fraction || 0);
-      say(r.state === 'waiting' ? 'Waiting for the Studio to finish…' : thinkingWords);
-      if (r.preview) { showPic(r.preview, 'sketch'); seen = r.preview_n; }
+      frac = Math.max(frac, r.fraction || 0);
+      const wasWaiting = waitingStudio;
+      waitingStudio = r.state === 'waiting';
+      if (wasWaiting && !waitingStudio) say(thinkingWords);
+      if (r.preview) { showSketch(r.preview, 'sketch'); seen = r.preview_n; }
+      updateStatus();
       setTimeout(() => poll(id), 250);
     } else if (r.state === 'done') {
-      job = null;
-      setArc(1);
+      job = null; frac = 1;
       const piece = r.result;
-      items = [piece].concat(items.filter((x) => x.id !== piece.id)).slice(0, cfg.history_size);
+      items = [piece].concat(items.filter((x) => x.id !== piece.id)).slice(0, N);
+      sel = 0;
+      setKnob(knobAngle(0), true);
       playPiece(piece, {fresh: true, alreadyOnComputer: !!piece.on_computer});
+      syncReel(false);
     } else if (r.state === 'stopped') {
       job = null;
     } else {
@@ -713,55 +945,24 @@ DEVICE_JS = r"""
     setState('idle', 'Something went wrong: ' + msg, true);
   }
 
-  // ---- playing and the kept pieces ---------------------------------------------------------
-  function describe(p) {
-    const parts = [p.scratch ? 'something new' : 'your take, change ' + Number(p.strength).toFixed(2) +
-                   (p.t0 !== null && p.t0 !== undefined ? ' (t₀ = ' + p.t0 + ')' : '')];
-    if (p.seed !== null && p.seed !== undefined) parts.push('seed ' + p.seed);
-    if (p.match !== null && p.match !== undefined) parts.push('note match ' + Number(p.match).toFixed(2));
-    if (p.sampler && samplers.length > 1) parts.push(String(p.sampler).toLowerCase() + ' sampler');
-    if (p.seconds !== null && p.seconds !== undefined) parts.push('made in ' + Number(p.seconds).toFixed(1) + ' s');
-    return parts;
+  // ---- playing -----------------------------------------------------------------------------
+  function togglePlay(p) {
+    if (!p || busy()) return;
+    if (playing && playing.id === p.id) stopAndRest();
+    else playPiece(p);
   }
-  function renderCurrent() {
-    playRow.classList.toggle('on', !!current);
-    if (!current) return;
-    const isPlaying = !!(playing && playing.id === current.id);
-    playBtn.innerHTML = isPlaying ? ICON_STOP + '<span>Stop</span>'
-                                  : ICON_PLAY + '<span>' + (current.played ? 'Play again' : 'Play') + '</span>';
-    playBtn.classList.toggle('playing', isPlaying);
-    playBtn.setAttribute('aria-label', isPlaying ? 'Stop' : 'Play the piece on screen');
-    factsEl.textContent = describe(current).join('  ·  ');
-  }
-  function renderShelf() {
-    if (!items.length) {
-      shelfList.innerHTML = '<span class="dv-shelf-empty">Your last ' + cfg.history_size + ' pieces will be kept here.</span>';
-      return;
-    }
-    shelfList.innerHTML = items.map((p) => {
-      const cls = ['dv-card'];
-      const isPlaying = !!(playing && playing.id === p.id);
-      if (current && current.id === p.id) cls.push('cur');
-      if (isPlaying) cls.push('playing');
-      return '<button type="button" class="' + cls.join(' ') + '" data-id="' + esc(p.id) + '" title="' +
-        esc(describe(p).join(', ')) + '"><span class="dv-thumb">' + (p.picture ? '<img alt="" src="' + p.picture + '">' : '') +
-        '<i>' + (isPlaying ? ICON_STOP : ICON_PLAY) + '</i></span><span class="dv-card-text"><b>' +
-        (p.scratch ? 'Something new' : 'Your take') + ' · ' + fmt(p.duration) + '</b><small>' + esc(ago(p.when)) +
-        '</small></span></button>';
-    }).join('');
-  }
-  function refresh() { renderCurrent(); renderShelf(); }
   async function playPiece(p, opts) {
     opts = opts || {};
-    if (!opts.fresh && (state === 'listening' || state === 'thinking')) return;   // a tap during a take or a run
+    if (!p || (!opts.fresh && busy())) return;          // a press during a take or a run does nothing
     stopPlayback();
     if (rec) pauseListening();
-    current = p; playing = p; p.played = true;
-    showPic(p.picture, 'piano');
+    const i = items.findIndex((x) => x.id === p.id);
+    if (i >= 0 && i !== sel) { sel = i; setKnob(knobAngle(sel), true); }
+    playing = p; invite = false;
+    playStart = performance.now();
     const words = p.note || (opts.fresh ? (p.scratch ? 'Here’s something new.' : 'Here it is on piano.')
                                         : (p.scratch ? 'Something new' : 'Your take on piano') + ', from ' + ago(p.when) + '.');
     setState('playing', words);
-    refresh();
     sweep(p.duration);
     const onComputer = !!opts.alreadyOnComputer || (!opts.fresh && !!(spk.checked && cfg.speaker));
     if (onComputer) {
@@ -771,6 +972,7 @@ DEVICE_JS = r"""
         if (!ok) { stopPlayback(); setState('idle', 'That piece is no longer on this computer.', true); return; }
       }
       if (playing !== p) return;
+      playStart = performance.now();
       playTimer = setTimeout(endPlayback, (p.duration + 0.4) * 1000);
       return;
     }
@@ -783,18 +985,19 @@ DEVICE_JS = r"""
     if (!url) { stopPlayback(); setState('idle', 'That piece is no longer available.', true); return; }
     player = new Audio(url);
     player.onended = endPlayback;
-    player.play().catch(() => { endPlayback(); say('The browser blocked the sound. Press Play.'); });
+    player.play().catch(() => { endPlayback(); say('The browser blocked the sound. Press PLAY.'); });
   }
   function endPlayback() {
+    const was = playing;
     clearTimeout(playTimer); playTimer = 0;
     if (player) player.onended = null;
     player = null;
     playing = null;
     head.classList.remove('on');
-    refresh();
-    if (state !== 'playing') return;
-    if (hands.checked) startWaiting('Your turn.');
-    else setState('idle', 'Play me something else, or hear it again.');
+    invite = !!was;
+    if (state !== 'playing') { refresh(); return; }
+    if (hands.checked) startWaiting('Your turn. Or press PLAY to hear it again.');
+    else setState('idle', 'Press PLAY to hear it again, or play me something else.');
   }
   function stopPlayback() {
     const was = playing;
@@ -803,9 +1006,10 @@ DEVICE_JS = r"""
     head.classList.remove('on');
     if (was) { playing = null; server.device_stop({}); refresh(); }
   }
-  function stopAndRest(words) {
+  function stopAndRest(words) {                          // words: undefined = "Stopped.", null = keep the line
     stopPlayback();
-    if (hands.checked) startWaiting(); else setState('idle', words || 'Stopped.');
+    if (hands.checked) startWaiting(words || undefined);
+    else setState('idle', words === null ? undefined : (words || 'Stopped.'));
   }
 
   // ---- controls --------------------------------------------------------------------------
@@ -816,34 +1020,75 @@ DEVICE_JS = r"""
     else if (state === 'thinking') cancelJob();
     else if (state === 'playing') stopAndRest();
   });
-  playBtn.addEventListener('click', () => {
-    if (!current) return;
-    if (playing && playing.id === current.id) stopAndRest();
-    else playPiece(current);
-  });
-  shelfList.addEventListener('click', (e) => {
-    const b = e.target.closest('.dv-card');
-    if (!b || state === 'listening' || state === 'thinking') return;
-    const p = items.find((x) => x.id === b.dataset.id);
-    if (!p) return;
-    if (playing && playing.id === p.id) stopAndRest();
-    else playPiece(p);
-  });
+  playKey.addEventListener('click', () => togglePlay(cur()));
   newBtn.addEventListener('click', () => {
-    if (state === 'listening' || state === 'thinking') return;
+    if (busy()) return;
     if (rec) pauseListening();
     compose(null);
-  });
-  sampSeg.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    sampler = b.dataset.sampler;
-    markSampler();
   });
   range.addEventListener('input', showStrength);
   hands.addEventListener('change', () => {
     if (hands.checked) { if (state === 'idle') startWaiting(); }
     else if (state === 'waiting') { pauseListening(); setState('idle', IDLE_WORDS); }
+  });
+  function angleAt(e) {
+    const r = knob.getBoundingClientRect();
+    return Math.atan2(e.clientX - (r.left + r.width / 2), (r.top + r.height / 2) - e.clientY) * 180 / Math.PI;
+  }
+  knob.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    knob.focus({preventScroll: true});
+    try { knob.setPointerCapture(e.pointerId); } catch (err) {}
+    drag = {last: angleAt(e), rot: knobAngle(sel), x: e.clientX, y: e.clientY, moved: false};
+    knob.classList.add('turning');
+  });
+  knob.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
+    const a = angleAt(e);
+    let d = a - drag.last;
+    if (d > 180) d -= 360; else if (d < -180) d += 360;
+    drag.last = a;
+    if (busy() || items.length < 2) return;
+    drag.rot = Math.max(-135, Math.min(knobAngle(items.length - 1), drag.rot + d));
+    setKnob(drag.rot, false);
+    const i = Math.round((drag.rot + 135) / STEP);
+    if (i !== sel) select(i, {dragging: true});
+  });
+  function endDrag(e) {
+    if (!drag) return;
+    const pressed = !drag.moved && e.type === 'pointerup';
+    drag = null;
+    knob.classList.remove('turning');
+    setKnob(knobAngle(sel), true);                       // settle into the nearest click
+    if (pressed) togglePlay(cur());                      // pushing the knob plays the piece on screen
+  }
+  knob.addEventListener('pointerup', endDrag);
+  knob.addEventListener('pointercancel', endDrag);
+  dial.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (busy() || items.length < 2) return;
+    wheelAcc += Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (Math.abs(wheelAcc) >= 40) { select(sel + Math.sign(wheelAcc)); wheelAcc = 0; }
+  }, {passive: false});
+  knob.addEventListener('keydown', (e) => {
+    const k = e.key;
+    let to = null;
+    if (k === 'ArrowRight' || k === 'ArrowDown') to = sel + 1;
+    else if (k === 'ArrowLeft' || k === 'ArrowUp') to = sel - 1;
+    else if (k === 'Home') to = 0;
+    else if (k === 'End') to = items.length - 1;
+    else if (k === 'Enter' || k === ' ') { e.preventDefault(); togglePlay(cur()); return; }
+    else return;
+    e.preventDefault();
+    if (!busy()) select(to);
+  });
+  dotsEl.addEventListener('click', (e) => {
+    const d = e.target.closest('.dv-dot');
+    if (!d || busy()) return;
+    const i = Number(d.dataset.i);
+    if (i < items.length) select(i);
   });
   $('.dv-studio').addEventListener('click', () => {
     hands.checked = false;
@@ -869,7 +1114,7 @@ DEVICE_JS = r"""
     if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     if (!root.offsetWidth || getComputedStyle(root).visibility === 'hidden') return;
     const t = e.target;
-    if (t && t.closest && t.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+    if (t && t.closest && t.closest('input, textarea, select, button, [role="slider"], [contenteditable="true"]')) return;
     e.preventDefault();
     orb.click();
   });

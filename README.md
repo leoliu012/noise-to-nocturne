@@ -181,12 +181,17 @@ renderings, non-piano sounds).
 
 The application is a Gradio web interface with two views, plus a hands-free agent for the terminal.
 
-**Device view.** The view that opens first, designed for full screen. The window becomes a single
-instrument: press the large button (or Space) and play, sing, hum or whistle. Recording stops when the
-performer stops, the model generates a piano version, and the result plays on the computer's speaker. A
-slider sets how much the model may change the take (the strength 1 − ᾱ_t₀, with t₀ shown), "Something new"
-generates from scratch, and a Recent shelf keeps the last ten pieces across restarts. A hands-free switch
-keeps the view listening for the next take.
+**Device view.** The view that opens first, designed for full screen. The window becomes the front panel
+of a single machine: press the large button in the round speaker grille (or Space) and play, sing, hum or
+whistle. Recording stops when the performer stops, the model generates a piano version, and the result
+plays on the computer's speaker. An LED ring around the button shows the input level, the generation
+progress and the playback position, and a light next to the microphone is on whenever it listens. The
+screen shows the live level, the model's sketch while it generates, and the spectrogram of the piece. A
+fader sets how much the model may change the take (the strength 1 − ᾱ_t₀; its own small display shows
+t₀), PLAY plays the piece on the screen again, and SOMETHING NEW generates from scratch. The last ten
+pieces are kept across restarts: turning the RECENT knob (drag, scroll or arrow keys) slides through them
+on the screen, and pushing it plays the one shown. Slide switches choose the sampler, hands-free mode
+(the machine keeps listening for the next take) and whether sound plays in the browser or on the computer.
 
 **Studio view.** The view for experiments:
 
