@@ -23,7 +23,7 @@ from .model_api import ModelOutput, PianoModel, ProgressFn
 
 
 def cosine_alpha_bar(T: int = 1000, s: float = 0.008) -> np.ndarray:
-    """Only for the slider readout of the stand-in (mirrors proposal Section 5)."""
+    """Only for the slider readout of the stand-in (cosine schedule, T = 1000, s = 0.008)."""
     f = [math.cos(((t / T + s) / (1 + s)) * math.pi / 2) ** 2 for t in range(T + 1)]
     ab = np.array(f) / f[0]
     betas = np.minimum(1 - ab[1:] / ab[:-1], 0.999)
@@ -63,7 +63,7 @@ class StandIn(PianoModel):
         else:
             seconds = len(recording) / sr
             if progress:
-                progress(0.05, "stand-in: tracking the melody (pYIN)", None)
+                progress(0.05, "finding the melody", None)
             found = melody.track_notes(audio.normalize_loudness(recording, -20.0), sr)
             tracked = len(found)
             notes = melody.vary_notes(found, strength, seed) if found else melody.random_phrase(seed, seconds)
@@ -77,7 +77,7 @@ class StandIn(PianoModel):
             for i in range(n):
                 a = ((i + 1) / n) ** 2  # how much of the result shows through
                 preview = np.clip(np.sqrt(a) * mel + np.sqrt(1 - a) * noise, -1, 1)
-                progress(0.1 + 0.85 * (i + 1) / n, f"stand-in: fake step {n - i}/{n}", preview)
+                progress(0.1 + 0.85 * (i + 1) / n, f"step {i + 1} of {n}", preview)
                 time.sleep(self.simulate_seconds / n)
 
         return ModelOutput(wav, mel, {

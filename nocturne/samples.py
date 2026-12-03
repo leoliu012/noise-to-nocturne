@@ -1,4 +1,4 @@
-"""Precomputed samples for instant playback (proposal Section 11).
+"""Precomputed samples for instant playback.
 
 A folder of WAV files, ideally with an index.json written by whoever generates them:
 
@@ -27,7 +27,7 @@ class SampleBank:
             return
         index = self.folder / "index.json"
         if index.exists():
-            for item in json.loads(index.read_text()).get("items", []):
+            for item in json.loads(index.read_text(encoding="utf-8")).get("items", []):
                 path = self.folder / item["file"]
                 if not path.exists():
                     continue

@@ -110,5 +110,6 @@ def test_build_app(tmp_path):
     assert radio.visible and radio.value == "fixed" and [c[1] for c in radio.choices] == ["plain", "fixed"]
     assert not sampler_radio(Studio()).visible
     html = strength_html(Studio(), 0.5)
-    assert "t<sub>0</sub> = 496" in html  # the proposal's cosine schedule: alpha_bar = 0.5 -> t0 = 496
+    assert "t₀ = 496 of 1000" in html  # the proposal's cosine schedule: alpha_bar = 0.5 -> t0 = 496
     assert "from scratch" in strength_html(Studio(), 1.0)
+    assert "from scratch" in strength_html(Studio(), 0.5, has_input=False)

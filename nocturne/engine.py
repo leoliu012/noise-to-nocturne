@@ -1,4 +1,4 @@
-"""The audio-in, audio-out flow shared by the GUI and the agent (proposal Section 11).
+"""The audio-in, audio-out flow shared by the GUI and the agent.
 
     take or upload (or nothing) -> [optional melody route] -> model.generate -> piano + pictures + numbers
 
@@ -76,7 +76,7 @@ class Generation:
         if self.route == "melody" and self.conditioning_audio is not None:
             paths["melody"] = audio.save_wav(folder / "melody_rendering.wav", self.conditioning_audio, self.sample_rate)
         paths["meta"] = folder / "meta.json"
-        paths["meta"].write_text(json.dumps(self.metadata(), indent=2, default=_json_default))
+        paths["meta"].write_text(json.dumps(self.metadata(), indent=2, default=_json_default), encoding="utf-8")
         return paths
 
 
@@ -162,7 +162,7 @@ class Studio:
         return mel if mel is not None else audio.display_mel(y, model.sample_rate)
 
     def melody_rendering(self, y: np.ndarray, sr: int) -> tuple[np.ndarray, int]:
-        """Melody route: pYIN pitch tracking -> notes -> sine rendering (proposal Section 7)."""
+        """Melody route: pYIN pitch tracking -> notes -> sine rendering."""
         notes = melody.track_notes(audio.normalize_loudness(y, -20.0), sr)
         rendering = melody.render_notes(notes, sr, len(y) / sr, timbre="sine")[: len(y)]
         return rendering, len(notes)
@@ -180,7 +180,7 @@ class Studio:
         y_cond = y_in
         if y_in is not None and request.route == "melody":
             if progress:
-                progress(0.01, "melody route: tracking pitch (pYIN)", None)
+                progress(0.01, "finding the melody", None)
             rendering, n_notes = self.melody_rendering(y_in, sr)
             info["melody_notes"] = n_notes
             if n_notes:

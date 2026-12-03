@@ -3,12 +3,12 @@
 Only the four marked places need your code; everything else (recording, slider,
 playback, pictures, the speaker agent) is handled by the app. Test it with:
 
-    python -m nocturne gui --model team_model:load --checkpoint path/to/ema.pt
+    python -m nocturne gui --model my_model:load --checkpoint path/to/ema.pt
 
 or in Colab:
 
     from nocturne.app import launch
-    launch(model=team_model.load("ema.pt"), share=True)
+    launch(model=my_model.load("ema.pt"), share=True)
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from nocturne.model_api import ModelOutput, PianoModel
 
 class NocturneDiffusion(PianoModel):
     name = "Mel-spectrogram DDPM"     # shown in the GUI header
-    sample_rate = 22050               # Table 2
+    sample_rate = 22050               # the project's mel settings
     max_input_seconds = 11.9          # one crop (1024 frames); longer takes are cut by the app
     supports_guided = True
 
@@ -31,7 +31,7 @@ class NocturneDiffusion(PianoModel):
         raise NotImplementedError
 
     def strength_to_t0(self, strength: float) -> int:
-        """Slider value 1 - alpha_bar(t0) -> t0 (proposal Section 11)."""
+        """Slider value 1 - alpha_bar(t0) -> t0."""
         if strength >= 1.0:
             return self.T
         return int(np.argmin(np.abs(self.alpha_bar[1:] - (1.0 - strength)))) + 1

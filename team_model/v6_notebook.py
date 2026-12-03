@@ -1,8 +1,8 @@
-"""The model team's code, copied from Train_LatentDiffusion_Colab.ipynb (proposal v6).
+"""Model code from the training notebook Train_LatentDiffusion_Colab.ipynb (design version 6).
 
 Everything between the "copied unchanged" markers is the notebook's own code, so the
 weights load into exactly the networks they were trained in, and sampling and decoding
-match the notebook's Stage F. If the team changes the notebook, copy the cells here again.
+match the notebook's Stage F. When the training notebook changes, copy the cells here again.
 
 Only this header is new. It stands in for the notebook's setup cell (cell 4): the
 imports, the constants the notebook reads from its data manifest (it asserts these

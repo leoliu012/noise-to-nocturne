@@ -1,9 +1,9 @@
-"""The one place where the trained model meets the GUI and the agent.
+"""The interface between generative models and the application (GUI and agent).
 
-The model team implements PianoModel (see docs/INTEGRATION.md for a template).
+A model implements PianoModel (guide: docs/INTEGRATION.md; skeleton: docs/model_template.py).
 Everything else in this package (recording, the strength slider, playback,
-spectrogram pictures, the speaker agent, saving takes) only calls the methods
-below, so the model can change without touching the app.
+spectrogram pictures, the speaker agent, saving results) only calls the methods
+below, so a model can change without changes to the application.
 
     recording (mono float32 at model.sample_rate) or None
           |  strength in [0, 1], seed
@@ -77,7 +77,7 @@ class PianoModel(ABC):
         recording  mono float32 at self.sample_rate, already cut to max_input_seconds,
                    or None for generation from scratch (Function 1).
         strength   0..1, the share of the recording's signal power replaced by noise,
-                   1 - alpha_bar(t0) (proposal Section 11). 1 means generation from scratch.
+                   1 - alpha_bar(t0). 1 means generation from scratch.
         seed       the same seed and inputs must give the same output.
         progress   call it now and then; it raises Cancelled if the user pressed Stop.
         A model with `samplers` also receives sampler=<key> as a keyword argument.

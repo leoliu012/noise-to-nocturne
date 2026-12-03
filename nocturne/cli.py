@@ -20,7 +20,7 @@ from .standin import StandIn
 
 
 def add_model_args(p: argparse.ArgumentParser):
-    g = p.add_argument_group("model (provided by the model team)")
+    g = p.add_argument_group("model")
     g.add_argument("--model", help="module:factory returning a PianoModel (default: the stand-in)")
     g.add_argument("--checkpoint", help="passed to the model factory as checkpoint=...")
     g.add_argument("--baseline", help="module:factory returning the GMM baseline as a PianoModel")
@@ -47,7 +47,30 @@ def build_studio(args) -> Studio:
                   sampler=args.sampler)
 
 
+def prepare_windows_console() -> None:
+    """On Windows, let the console understand the escape codes the agent uses to redraw its status line,
+    and print UTF-8 (the level meter uses block characters) where the output is not a console window,
+    for example in Git Bash. Does nothing on other systems."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)              # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)   # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except Exception:
+        pass
+
+
 def main(argv=None) -> int:
+    prepare_windows_console()
     parser = argparse.ArgumentParser(prog="python -m nocturne", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)

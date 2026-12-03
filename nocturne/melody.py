@@ -1,4 +1,4 @@
-"""Melodies: pitch tracking and a simple synthesizer (proposal Section 7, "Input types").
+"""Melodies: pitch tracking and a simple synthesizer (melody route and example inputs).
 
 Three uses:
   * the "melody first" route for hummed or whistled input: pYIN pitch tracking

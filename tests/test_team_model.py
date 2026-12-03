@@ -1,4 +1,4 @@
-"""Checks of the v6 adapter against the team's real weights.
+"""Checks of the latent diffusion adapter against the trained weights.
 
 Skipped unless torch is installed and models/v6 (or $NOCTURNE_V6_DIR) holds latent_unet.pt
 and mel_vae.pt from the notebook's checkpoints/v6 folder. The weights are not in git.

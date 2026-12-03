@@ -99,7 +99,7 @@ def display_mel(y: np.ndarray, sr: int, cfg: MelConfig = DISPLAY) -> np.ndarray:
 
 
 def chroma_similarity(y_in: np.ndarray, y_out: np.ndarray, sr: int, active_db: float = -40.0) -> float | None:
-    """Faithfulness readout (proposal Section 8.2): mean cosine similarity of per-frame chroma.
+    """Faithfulness readout: mean cosine similarity of per-frame chroma.
 
     Frames where the input is more than `active_db` below its loudest frame are skipped,
     since silent frames have no notes to keep. This is a live readout for the GUI; the

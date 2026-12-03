@@ -1,13 +1,9 @@
-"""Gradio GUI around one audio-in, audio-out flow (proposal Section 11).
+"""The GUI. Two views of the same model:
 
-Studio tab
-  1  Your sound   record or upload any sound (or leave it empty to generate from scratch)
-  2  Freedom      strength slider: "stay close to my recording" ... "generate from scratch";
-                  seed field; optional melody-first route for humming
-  3  Result       your sound and the generated piano side by side, both spectrograms,
-                  live preview while the model works, numbers (t0, seed, chroma similarity)
-Compare tab       model and GMM baseline from the same seed, side by side
-Samples tab       precomputed samples for instant playback
+Device   the whole window is one instrument: tap (or go hands-free), play a few notes, hear piano back
+         on this computer's speaker. Built for full screen. See device.py.
+Studio   every setting, for experiments: recording or upload, the Change slider, seed, sampler,
+         both spectrograms and the numbers; plus Compare (model vs. baseline) and Samples when loaded.
 
 Run locally:   python -m nocturne gui [--model module:factory --checkpoint ckpt.pt]
 In Colab:      from nocturne.app import launch; launch(model=my_model, share=True)
@@ -26,47 +22,20 @@ import gradio as gr
 import numpy as np
 
 from . import audio
+from .device import CHANGE_WORDS, SCRATCH_WORDS, DeviceBackend, device_panel
 from .engine import Generation, Request, Studio
 from .model_api import Cancelled, PianoModel
+from .theme import CSS, FORCE_DARK_JS, make_theme
 from .viz import mel_image
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
-STRENGTH_PRESETS = [0.1, 0.3, 0.5, 0.7, 0.9, 0.99, 1.0]   # 1 - alpha_bar of the experiment grid, plus scratch
-ROUTE_CHOICES = [("Use the sound as it is", "direct"), ("Hum or whistle: track the melody first", "melody")]
 
-CSS = """
-.nn-header {padding: 18px 22px; border-radius: 14px; color: #f4f1ff;
-  background: radial-gradient(circle at 15% 20%, #3b2a7a 0%, #1b1640 45%, #0d0b1f 100%);}
-.nn-header h1 {margin: 0; font-size: 26px; letter-spacing: .2px; color: #fff;}
-.nn-header p {margin: 4px 0 0; opacity: .82;}
-.nn-pill {display: inline-block; margin-top: 10px; padding: 3px 10px; border-radius: 999px; font-size: 12.5px;}
-.nn-ok {background: rgba(80, 200, 140, .18); color: #aef0cd; border: 1px solid rgba(80, 200, 140, .45);}
-.nn-warn {background: rgba(255, 176, 32, .16); color: #ffd58a; border: 1px solid rgba(255, 176, 32, .5);}
-.nn-step {font-weight: 600; font-size: 15px; margin: 2px 0 6px;}
-.nn-scale {display: flex; justify-content: space-between; font-size: 12px; opacity: .75; margin-top: -6px;}
-.nn-readout {font-size: 13.5px; line-height: 1.45; padding: 8px 10px; border-radius: 10px;
-  background: var(--block-background-fill); border: 1px solid var(--border-color-primary);}
-.nn-readout b {font-variant-numeric: tabular-nums;}
-.nn-bar {height: 6px; border-radius: 3px; margin-top: 6px; position: relative;
-  background: linear-gradient(90deg, #8fb6ff, #5b3cc4 60%, #1b1640);}
-.nn-bar i {position: absolute; top: -4px; width: 3px; height: 14px; border-radius: 2px; background: #ff6b5b;}
-.nn-status {font-size: 13.5px; padding: 8px 10px; border-radius: 10px; min-height: 22px;
-  border: 1px solid var(--border-color-primary); background: var(--block-background-fill);}
-.nn-progress {height: 5px; border-radius: 3px; background: var(--border-color-primary); margin-top: 6px; overflow: hidden;}
-.nn-progress span {display: block; height: 100%; background: #5b3cc4; transition: width .2s;}
-.nn-details table {width: 100%; border-collapse: collapse; font-size: 13.5px;}
-.nn-details td {padding: 4px 6px; border-bottom: 1px solid var(--border-color-primary); vertical-align: top;}
-.nn-details td:first-child {opacity: .7; width: 42%;}
-.nn-warnbox {padding: 8px 10px; border-radius: 10px; font-size: 13px; margin-bottom: 8px;
-  background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .5);}
-.nn-presets button {min-width: 0 !important; padding: 4px 6px !important; font-size: 12.5px !important;}
-.nn-mel img {image-rendering: auto; border-radius: 8px;}
-#nn-generate {font-size: 16px;}
-"""
+NOTE_MATCH_HELP = ("Chroma similarity: how well the notes over time agree with your recording. "
+                   "1 means the same notes.")
 
 
 # ---------------------------------------------------------------------------
-# Speaker on the machine that runs the app (the embodied agent, inside the GUI)
+# Speaker on the machine that runs the app (the embodied agent's voice)
 # ---------------------------------------------------------------------------
 
 class Speaker:
@@ -107,89 +76,92 @@ class Speaker:
 # Small HTML pieces
 # ---------------------------------------------------------------------------
 
-def header_html(studio: Studio) -> str:
+def topbar_html(studio: Studio) -> str:
     m = studio.model
     if getattr(m, "is_trained_model", True):
-        pill = f'<span class="nn-pill nn-ok">● {html.escape(m.name)}</span>'
+        model = f'<span class="nn-model"><i></i>{html.escape(m.name)}</span>'
     else:
-        pill = ('<span class="nn-pill nn-warn">● Stand-in mode: no trained model connected. '
-                'Results are synthesized placeholders, not diffusion output.</span>')
-    extra = ""
+        model = ('<span class="nn-model demo" title="Answers come from a simple synthesizer, not the diffusion '
+                 'model."><i></i>Demo sound: no trained model loaded</span>')
     if studio.baseline is not None:
-        extra = f' <span class="nn-pill nn-ok">● {html.escape(studio.baseline.name)}</span>'
-    return (f'<div class="nn-header"><h1>Noise to Nocturne</h1>'
-            f'<p>Record any sound, choose how much freedom the model gets, and hear it come back as piano.</p>'
-            f'{pill}{extra}</div>')
+        model += f'<span class="nn-model"><i></i>Baseline: {html.escape(studio.baseline.name)}</span>'
+    return (f'<div class="nn-title"><span class="mark">Noise to Nocturne</span><span class="sub">Studio</span>'
+            f'{model}</div>')
 
 
 def strength_html(studio: Studio, strength: float, has_input: bool = True) -> str:
+    """One plain sentence about the Change slider, and the exact numbers underneath."""
     s = float(strength)
-    d = studio.describe_strength(s)
-    marker = f'<div class="nn-bar"><i style="left: calc({s * 100:.1f}% - 1px)"></i></div>'
-    if not has_input:
-        return ('<div class="nn-readout">No recording yet: the model will <b>generate from scratch</b> '
-                '(start from pure noise, t<sub>0</sub> = T).' + marker + "</div>")
-    if s >= 1.0:
-        text = ("<b>Generate from scratch.</b> All of the recording is replaced by noise, so it has no influence"
-                + (f" (t<sub>0</sub> = T = {d['T']})." if "T" in d else "."))
+    guided = getattr(studio.model, "supports_guided", True)
+    if not guided or not has_input or s >= 1.0:
+        if not guided:
+            text = "This model only makes new pieces, so a recording is not used."
+        elif not has_input:
+            text = "No recording, so the model makes something new from scratch."
+        else:
+            text = SCRATCH_WORDS
+        d = studio.describe_strength(1.0)
+        tech = "starts from pure noise" + (f" at t₀ = {d['T']}" if "T" in d else "")
     else:
-        text = f"Noise replaces <b>{s:.0%}</b> of the recording's signal power; <b>{1 - s:.0%}</b> is kept."
+        text = next((words for limit, words in CHANGE_WORDS if s <= limit), CHANGE_WORDS[-1][1])
+        d = studio.describe_strength(s)
+        tech = f"strength {s:.2f}"
         if "t0" in d:
-            text += f"<br>Starting step <b>t<sub>0</sub> = {d['t0']}</b>" + (f" of {d['T']}" if "T" in d else "") + "."
-        if s < 0.3:
-            text += " The output stays close to your recording, flaws included."
-        elif s > 0.8:
-            text += " The output sounds more like real piano but forgets more of your recording."
-    return f'<div class="nn-readout">{text}{marker}</div>'
+            tech += f" · starts at t₀ = {d['t0']}" + (f" of {d['T']}" if "T" in d else "")
+    return f'<div class="nn-readout">{text}<small>{tech}</small></div>'
 
 
-def status_html(message: str, fraction: float | None = None) -> str:
+def status_html(headline: str, fraction: float | None = None, detail: str = "", idle: bool = False) -> str:
     bar = ""
     if fraction is not None:
         bar = f'<div class="nn-progress"><span style="width:{max(0.0, min(1.0, fraction)) * 100:.0f}%"></span></div>'
-    return f'<div class="nn-status">{html.escape(message)}{bar}</div>'
+    small = f"<small>{html.escape(detail)}</small>" if detail else ""
+    return f'<div class="nn-status{" idle" if idle else ""}">{html.escape(headline)}{small}{bar}</div>'
 
 
 def details_html(gen: Generation, saved: Path | None = None) -> str:
-    rows: list[tuple[str, str]] = []
-    rows.append(("Model", html.escape(gen.model_name)))
-    if gen.from_scratch:
-        rows.append(("Mode", "Generation from scratch (Function 1)"))
-    else:
-        mode = "Guided generation (Function 2)"
-        if gen.route == "melody":
-            mode += ", melody route (pYIN → sine rendering)"
-        rows.append(("Mode", mode))
-        rows.append(("Strength (1 − ᾱ<sub>t0</sub>)", f"{gen.strength:.2f}"))
     info = dict(gen.info)
-    if "t0" in info:
-        rows.append(("Starting step t<sub>0</sub>", f"{info.pop('t0')}" + (f" of {info.pop('T')}" if "T" in info else "")))
-    if "alpha_bar_t0" in info:
-        rows.append(("Kept signal power ᾱ<sub>t0</sub>", f"{float(info.pop('alpha_bar_t0')):.3g}"))
-    if "sampler" in info:
-        rows.append(("Sampler", html.escape(str(info.pop("sampler")))))
-    elif gen.sampler:
-        rows.append(("Sampler", html.escape(gen.sampler)))
-    rows.append(("Seed", f"<b>{gen.seed}</b> (type it in the seed box to repeat this result)"))
-    if gen.faithfulness is not None:
-        rows.append(("Chroma similarity to your sound", f"<b>{gen.faithfulness:.2f}</b> (1 = same notes; live readout)"))
-    rows.append(("Time", f"{gen.seconds:.1f} s"))
-    if gen.input_cut_to:
-        rows.append(("Input", f"cut to the first {gen.input_cut_to:.0f} s (the model's limit)"))
-    note = info.pop("note", None)
     info.pop("from_scratch", None)
+    note = info.pop("note", None)
+    if gen.from_scratch:
+        made = "Scratch"
+    else:
+        made = "Your melody" if gen.route == "melody" else "Your recording"
+    stats: list[tuple[str, str, str]] = [("Made from", made, ""), ("Seed", str(gen.seed), ""),
+                                         ("Took", f"{gen.seconds:.1f} s", "")]
+    if not gen.from_scratch:
+        stats.append(("Change", f"{gen.strength:.2f}", "Share of the recording replaced by noise, 1 − ᾱ(t₀)"))
+    if "t0" in info:
+        t0, T = info.pop("t0"), info.pop("T", None)
+        stats.append(("Start step", f"{t0} of {T}" if T else str(t0), "t₀, where the model starts removing noise"))
+    else:
+        info.pop("T", None)
+    if gen.faithfulness is not None:
+        stats.append(("Note match", f"{gen.faithfulness:.2f}", NOTE_MATCH_HELP))
+    sampler = info.pop("sampler", None) or gen.sampler
+    if sampler:
+        stats.append(("Sampler", str(sampler), ""))
+    tiles = "".join(f'<div title="{html.escape(tip)}"><span>{html.escape(k)}</span><b>{html.escape(v)}</b></div>'
+                    for k, v, tip in stats)
+
+    extra = [("Model", gen.model_name)]
+    if gen.input_cut_to:
+        extra.append(("Recording", f"cut to the first {gen.input_cut_to:.0f} s, the model's limit"))
+    if "alpha_bar_t0" in info:
+        extra.append(("Signal kept, ᾱ(t₀)", f"{float(info.pop('alpha_bar_t0')):.3g}"))
     for k, v in info.items():
-        rows.append((html.escape(str(k).replace("_", " ")), html.escape(f"{v:.3g}" if isinstance(v, float) else str(v))))
-    if saved:
-        rows.append(("Saved to", html.escape(str(saved))))
-    warn = ""
+        extra.append((str(k).replace("_", " ").capitalize(), f"{v:.3g}" if isinstance(v, float) else str(v)))
+    rows = "".join(f"<tr><td>{html.escape(k)}</td><td>{html.escape(v)}</td></tr>" for k, v in extra)
+
+    notes = ""
     if not gen.is_trained_model:
-        warn = ('<div class="nn-warnbox">Stand-in output: synthesized from the tracked melody, not generated by '
-                'the diffusion model. Connect the trained model to get real results.</div>')
+        notes += ('<div class="nn-note">Demo sound: a simple synthesizer played the melody it found. '
+                  'Connect the trained model to hear the diffusion model.</div>')
     if note:
-        warn += f'<div class="nn-warnbox">{html.escape(str(note))}</div>'
-    body = "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in rows)
-    return f'<div class="nn-details">{warn}<table>{body}</table></div>'
+        notes += f'<div class="nn-note">{html.escape(str(note))}</div>'
+    saved_line = f'<p class="nn-saved">Saved in {html.escape(str(saved))}</p>' if saved else ""
+    return (f'{notes}<div class="nn-stats">{tiles}</div>'
+            f'<details class="nn-more"><summary>More numbers</summary><table>{rows}</table></details>{saved_line}')
 
 
 def sampler_radio(studio: Studio) -> gr.Radio:
@@ -215,9 +187,9 @@ def gr_audio(y: np.ndarray | None, sr: int):
 
 def example_files() -> tuple[list[list[str]], list[str]]:
     names = {
-        "twinkle_sine.wav": "Sine-wave melody",
-        "twinkle_rough.wav": "Rough take (hum + noise)",
-        "hummed_melody.wav": "Humming-like voice",
+        "twinkle_sine.wav": "Clean melody",
+        "twinkle_rough.wav": "Rough hum with noise",
+        "hummed_melody.wav": "Humming",
         "claps.wav": "Claps (no pitch)",
     }
     files, labels = [], []
@@ -229,7 +201,7 @@ def example_files() -> tuple[list[list[str]], list[str]]:
     for p in sorted(EXAMPLES_DIR.glob("*.wav")):
         if p.name not in names:
             files.append([str(p)])
-            labels.append(p.stem.replace("_", " "))
+            labels.append(p.stem.replace("_", " ").capitalize())
     return files, labels
 
 
@@ -239,6 +211,9 @@ def example_files() -> tuple[list[list[str]], list[str]]:
 
 def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
     speaker = speaker or Speaker()
+    model_lock = threading.Lock()   # the device and the Studio never run the model at the same time
+    guided = getattr(studio.model, "supports_guided", True)
+    limit = studio.input_limit(studio.model)
 
     def run_generation(request: Request, tag: str):
         """Run studio.generate in a thread and stream (kind, payload) events back."""
@@ -253,7 +228,8 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
 
         def work():
             try:
-                box["gen"] = studio.generate(request, progress)
+                with model_lock:
+                    box["gen"] = studio.generate(request, progress)
             except Cancelled:
                 box["cancelled"] = True
             except Exception as exc:  # shown to the user
@@ -280,7 +256,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
         finally:
             cancel.set()  # also reached when the user presses Stop: the worker stops at its next progress call
         if "error" in box:
-            raise gr.Error(f"{type(box['error']).__name__}: {box['error']}")
+            raise gr.Error(f"Something went wrong: {box['error']}")
         if box.get("cancelled") or "gen" not in box:
             yield ("cancelled", None)
             return
@@ -288,216 +264,247 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
         saved = studio.log(gen, tag=tag)
         yield ("result", (gen, saved))
 
-    # -- Studio tab handlers ----------------------------------------------------------
+    def idle_buttons(audio_value, strength_value):
+        """Main button label and the 'something new instead' button, for the current inputs."""
+        has_input = audio_value is not None
+        if guided and has_input and float(strength_value) < 1.0:
+            return gr.update(value="Turn into piano", visible=True), gr.update(visible=True), gr.update(visible=False)
+        return gr.update(value="Make something new", visible=True), gr.update(visible=False), gr.update(visible=False)
 
-    def on_generate(audio_in, route, strength, seed_text, play_on_speaker, sampler_key=None, scratch=False):
-        request = Request(audio=None if scratch else audio_in, strength=float(strength),
-                          seed=parse_seed(seed_text), route=route, which="model", sampler=sampler_key or None)
+    BUSY = (gr.update(visible=False), gr.update(visible=False), gr.update(visible=True))
+
+    # -- Studio handlers --------------------------------------------------------------
+
+    def on_generate(audio_in, hum, strength, seed_text, play_on_speaker, sampler_key=None, scratch=False):
+        request = Request(audio=None if scratch else audio_in, strength=float(strength), seed=parse_seed(seed_text),
+                          route="melody" if hum else "direct", which="model", sampler=sampler_key or None)
         skip = gr.skip()
-        busy, idle = gr.update(interactive=False), gr.update(interactive=True)
         speaker.stop()
-        # Show the take right away, before the model starts.
         y_in, _ = (None, None) if scratch else studio.load_input(audio_in)
-        first_msg = "Generating from scratch…" if y_in is None else "Generating from your sound…"
-        yield (gr_audio(y_in, studio.model.sample_rate) if y_in is not None else None,
-               mel_image(studio.picture(y_in, studio.model)) if y_in is not None else None,
-               None, None, status_html(first_msg, 0.0), "", busy, busy, gr.update(visible=True))
-        for kind, payload in run_generation(request, "gui"):
+        from_scratch = y_in is None or not guided or float(strength) >= 1.0
+        doing = "Writing something new" if from_scratch else "Making piano"
+        sr = studio.model.sample_rate
+        # Show the take right away, before the model starts.
+        yield (gr.update(visible=True), gr.update(visible=y_in is not None),
+               gr_audio(y_in, sr), mel_image(studio.picture(y_in, studio.model)) if y_in is not None else None,
+               None, None, status_html(f"{doing}…", 0.0), "", *BUSY, gr.update(visible=False), skip)
+        for kind, payload in run_generation(request, "studio"):
             if kind == "progress":
                 fraction, message, preview = payload
-                yield (skip, skip, skip, mel_image(preview) if preview is not None else skip,
-                       status_html(message or "Working…", fraction), skip, skip, skip, skip)
+                yield (skip, skip, skip, skip, skip, mel_image(preview) if preview is not None else skip,
+                       status_html(f"{doing}… {fraction:.0%}", fraction, message), skip, skip, skip, skip, skip, skip)
             elif kind == "cancelled":
-                yield (skip, skip, None, None, status_html("Stopped."), "", idle, idle, gr.update(visible=False))
+                yield (skip, skip, skip, skip, None, None, status_html("Stopped.", idle=True), "",
+                       *idle_buttons(audio_in, strength), skip, skip)
             else:
                 gen, saved = payload
                 local = bool(play_on_speaker and speaker.available)
                 if local:
                     speaker.play(gen.output_audio, gen.sample_rate)
-                where = "on this computer's speaker" if local else "below"
-                yield (gr_audio(gen.input_audio, gen.sample_rate), mel_image(gen.input_mel),
+                where = " Playing on this computer's speakers." if local else ""
+                has_in = gen.input_audio is not None
+                yield (skip, gr.update(visible=has_in),
+                       gr_audio(gen.input_audio, gen.sample_rate) if has_in else None,
+                       mel_image(gen.input_mel) if has_in else None,
                        gr.Audio(value=gr_audio(gen.output_audio, gen.sample_rate), autoplay=not local),
                        mel_image(gen.output_mel),
-                       status_html(f"Done in {gen.seconds:.1f} s · playing {where}", 1.0),
-                       details_html(gen, saved), idle, idle, gr.update(visible=False))
+                       status_html(f"Done in {gen.seconds:.1f} s.{where}", idle=True),
+                       details_html(gen, saved), *idle_buttons(audio_in, strength),
+                       gr.update(visible=True), gen.seed)
 
-    def on_stop():
+    def on_stop(audio_value, strength_value):
         speaker.stop()
-        idle = gr.update(interactive=True)
-        return status_html("Stopped."), idle, idle, gr.update(visible=False)
+        return (status_html("Stopped.", idle=True), *idle_buttons(audio_value, strength_value))
 
     with gr.Blocks(title="Noise to Nocturne") as demo:
-        gr.HTML(header_html(studio))
+        # ---------------------------------------------------------------- Device view
+        with gr.Column(elem_id="nn-device-view"):
+            device_panel(DeviceBackend(studio, speaker, model_lock))
 
-        with gr.Tabs():
-            # ------------------------------------------------------------------ Studio
-            with gr.Tab("Studio"):
-                with gr.Row(equal_height=False):
-                    with gr.Column(scale=5):
-                        gr.HTML('<div class="nn-step">1 · Your sound <span style="opacity:.6;font-weight:400">'
-                                '(optional)</span></div>')
-                        audio_in = gr.Audio(sources=["microphone", "upload"], type="filepath",
-                                            label="Record or upload: piano, humming, whistling, any sound")
-                        route = gr.Radio(ROUTE_CHOICES, value="direct", label="How to use the sound")
-                        files, labels = example_files()
-                        if files:
-                            gr.Examples(files, inputs=[audio_in], example_labels=labels, label="Example sounds")
-                    with gr.Column(scale=5):
-                        gr.HTML('<div class="nn-step">2 · How much freedom the model gets</div>')
-                        strength = gr.Slider(0.0, 1.0, value=0.5, step=0.01, label="Strength",
-                                             info="Share of your recording's signal power replaced by noise")
-                        gr.HTML('<div class="nn-scale"><span>← stay close to my recording</span>'
-                                '<span>generate from scratch →</span></div>')
-                        with gr.Row(elem_classes="nn-presets"):
-                            preset_buttons = [gr.Button("scratch" if p >= 1 else f"{p:g}", size="sm")
-                                              for p in STRENGTH_PRESETS]
-                        readout = gr.HTML(strength_html(studio, 0.5, has_input=False))
+        # ---------------------------------------------------------------- Studio view
+        with gr.Column(elem_id="nn-studio-view"):
+            with gr.Row(elem_classes="nn-topbar", equal_height=True):
+                gr.HTML(topbar_html(studio))
+                back = gr.Button("Back to the device", size="sm", elem_id="nn-back", scale=0, min_width=170)
+
+            with gr.Tabs():
+                with gr.Tab("Make"):
+                    with gr.Row(equal_height=False):
+                        with gr.Column(scale=5):
+                            gr.HTML('<div class="nn-card-title">Your recording</div>')
+                            audio_in = gr.Audio(sources=["microphone", "upload"], type="filepath",
+                                                label="Record or upload", visible=guided)
+                            gr.HTML(f'<p class="nn-hint">Piano, humming, whistling, anything. Up to '
+                                    f'{limit:.0f} seconds. Leave it empty to make something new.</p>'
+                                    if guided else '<p class="nn-hint">This model only makes new pieces.</p>')
+                            hum = gr.Checkbox(False, label="It's humming or whistling: follow the melody first",
+                                              visible=guided)
+                            files, labels = example_files()
+                            if files and guided:
+                                gr.Examples(files, inputs=[audio_in], example_labels=labels, label="Or try one")
+                        with gr.Column(scale=5):
+                            gr.HTML('<div class="nn-card-title">How much to change it</div>')
+                            strength = gr.Slider(0.0, 1.0, value=0.5, step=0.01, label="Change", visible=guided)
+                            gr.HTML('<div class="nn-ends"><span>Stay close</span><span>All new</span></div>',
+                                    visible=guided)
+                            readout = gr.HTML(strength_html(studio, 0.5, has_input=False))
+                            with gr.Row():
+                                go = gr.Button("Make something new", variant="primary", elem_id="nn-go", scale=3)
+                                scratch_btn = gr.Button("Something new instead", scale=2, visible=False)
+                                stop = gr.Button("Stop", variant="stop", visible=False, scale=1)
+                            status = gr.HTML(status_html("Ready when you are.", idle=True))
+                            with gr.Accordion("More settings", open=False) as more:
+                                seed = gr.Textbox(label="Seed", placeholder="Empty: a new one each time",
+                                                  lines=1, max_lines=1)
+                                sampler = sampler_radio(studio)
+                                play_local = gr.Checkbox(value=speaker.available, visible=speaker.available,
+                                                         label="Play through this computer's speakers")
+
+                    with gr.Column(visible=False) as result_box:
+                        with gr.Row(equal_height=False):
+                            with gr.Column() as in_col:
+                                in_player = gr.Audio(label="Your recording", interactive=False)
+                                in_mel = gr.Image(label="What the model heard", interactive=False, height=190,
+                                                  elem_classes="nn-mel", buttons=["download"])
+                            with gr.Column():
+                                out_player = gr.Audio(label="Piano", interactive=False, buttons=["download"])
+                                out_mel = gr.Image(label="Piano spectrogram", interactive=False, height=190,
+                                                   elem_classes="nn-mel", buttons=["download"])
+                        details = gr.HTML("")
+                        reuse = gr.Button("Use this seed again", size="sm", visible=False, scale=0)
+                    last_seed = gr.State(None)
+
+                    gen_outputs = [result_box, in_col, in_player, in_mel, out_player, out_mel, status, details,
+                                   go, scratch_btn, stop, reuse, last_seed]
+                    gen_inputs = [audio_in, hum, strength, seed, play_local, sampler]
+                    ev1 = go.click(on_generate, gen_inputs, gen_outputs, show_progress="hidden",
+                                   concurrency_limit=1, concurrency_id="model")
+
+                    def on_scratch(audio_value, hum_value, strength_value, seed_text, play_value, sampler_value):
+                        yield from on_generate(audio_value, hum_value, strength_value, seed_text, play_value,
+                                               sampler_value, scratch=True)
+
+                    ev2 = scratch_btn.click(on_scratch, gen_inputs, gen_outputs, show_progress="hidden",
+                                            concurrency_limit=1, concurrency_id="model")
+                    stop.click(on_stop, [audio_in, strength], [status, go, scratch_btn, stop], cancels=[ev1, ev2])
+
+                    def update_controls(s, a):
+                        main, other, _ = idle_buttons(a, s)
+                        return strength_html(studio, s, has_input=a is not None), gr.update(value=main["value"]), other
+
+                    strength.change(update_controls, [strength, audio_in], [readout, go, scratch_btn],
+                                    show_progress="hidden")
+                    audio_in.change(update_controls, [strength, audio_in], [readout, go, scratch_btn],
+                                    show_progress="hidden")
+                    reuse.click(lambda s: (gr.skip() if s is None else str(s), gr.update(open=True)), last_seed,
+                                [seed, more], show_progress="hidden")
+
+                # ------------------------------------------------------------ Compare
+                if studio.baseline is not None:
+                    with gr.Tab("Compare"):
+                        gr.HTML('<p class="nn-hint">Both make something new from the same seed, so the only '
+                                'difference you hear is the model.</p>')
+                        with gr.Row(equal_height=True):
+                            cmp_seed = gr.Textbox(label="Seed", placeholder="Empty: a new one", scale=3,
+                                                  lines=1, max_lines=1)
+                            cmp_go = gr.Button("Make both", variant="primary", scale=1)
+                        cmp_sampler = sampler_radio(studio)
+                        cmp_status = gr.HTML(status_html("Ready when you are.", idle=True))
                         with gr.Row():
-                            seed = gr.Textbox(label="Seed", placeholder="empty = random", scale=3, lines=1, max_lines=1)
-                            dice = gr.Button("🎲 New seed", scale=1, size="sm")
-                        sampler = sampler_radio(studio)
-                        play_local = gr.Checkbox(value=speaker.available, visible=speaker.available,
-                                                 label="Play the result on this computer's speaker")
-                        with gr.Row():
-                            go = gr.Button("Generate", variant="primary", elem_id="nn-generate", scale=3)
-                            scratch_btn = gr.Button("From scratch", scale=2)
-                            stop = gr.Button("Stop", variant="stop", visible=False, scale=1)
-                        status = gr.HTML(status_html("Ready."))
+                            with gr.Column():
+                                cmp_a = gr.Audio(label=f"Diffusion model: {studio.model.name}", interactive=False)
+                                cmp_a_mel = gr.Image(interactive=False, height=170, show_label=False,
+                                                     elem_classes="nn-mel")
+                            with gr.Column():
+                                cmp_b = gr.Audio(label=f"Baseline: {studio.baseline.name}", interactive=False)
+                                cmp_b_mel = gr.Image(interactive=False, height=170, show_label=False,
+                                                     elem_classes="nn-mel")
 
-                gr.HTML('<div class="nn-step" style="margin-top:10px">3 · Result</div>')
-                with gr.Row(equal_height=False):
-                    with gr.Column():
-                        in_player = gr.Audio(label="Your sound", interactive=False)
-                        in_mel = gr.Image(label="Spectrogram the model started from", interactive=False,
-                                          height=200, elem_classes="nn-mel", buttons=["download"])
-                    with gr.Column():
-                        out_player = gr.Audio(label="Generated piano", interactive=False, buttons=["download"])
-                        out_mel = gr.Image(label="Generated spectrogram (live while generating)",
-                                           interactive=False, height=200, elem_classes="nn-mel", buttons=["download"])
-                details = gr.HTML("")
+                        def on_compare(seed_text, sampler_key):
+                            seed_value = parse_seed(seed_text)
+                            if seed_value is None:
+                                seed_value = random.randint(0, 99999)
+                            results = {}
+                            for which, label, start in (("model", "diffusion model", 0.05), ("baseline", "baseline", 0.6)):
+                                yield (status_html(f"Making the {label} version (seed {seed_value})…", start),
+                                       *([gr.skip()] * 4))
+                                request = Request(None, 1.0, seed_value, which=which,
+                                                  sampler=(sampler_key or None) if which == "model" else None)
+                                final = None
+                                for kind, payload in run_generation(request, f"compare-{which}"):
+                                    if kind == "result":
+                                        final = payload[0]
+                                results[which] = final
+                            a, b = results.get("model"), results.get("baseline")
+                            yield (status_html(f"Done. Seed {seed_value}.", idle=True),
+                                   gr_audio(a.output_audio, a.sample_rate) if a else None,
+                                   mel_image(a.output_mel) if a else None,
+                                   gr_audio(b.output_audio, b.sample_rate) if b else None,
+                                   mel_image(b.output_mel) if b else None)
 
-                gen_outputs = [in_player, in_mel, out_player, out_mel, status, details, go, scratch_btn, stop]
-                ev1 = go.click(on_generate, [audio_in, route, strength, seed, play_local, sampler], gen_outputs,
-                               show_progress="hidden", concurrency_limit=1, concurrency_id="model")
-                def on_scratch(audio_value, route_value, strength_value, seed_text, play_value, sampler_value):
-                    yield from on_generate(audio_value, route_value, strength_value, seed_text, play_value,
-                                           sampler_value, scratch=True)
+                        cmp_go.click(on_compare, [cmp_seed, cmp_sampler], [cmp_status, cmp_a, cmp_a_mel, cmp_b, cmp_b_mel],
+                                     show_progress="hidden", concurrency_limit=1, concurrency_id="model")
 
-                ev2 = scratch_btn.click(on_scratch, [audio_in, route, strength, seed, play_local, sampler], gen_outputs,
-                                        show_progress="hidden", concurrency_limit=1, concurrency_id="model")
-                stop.click(on_stop, None, [status, go, scratch_btn, stop], cancels=[ev1, ev2])
-
-                def update_readout(s, a):
-                    return strength_html(studio, s, has_input=a is not None)
-
-                strength.change(update_readout, [strength, audio_in], readout, show_progress="hidden")
-                audio_in.change(update_readout, [strength, audio_in], readout, show_progress="hidden")
-                for btn, value in zip(preset_buttons, STRENGTH_PRESETS):
-                    btn.click(lambda v=value: v, None, strength, show_progress="hidden")
-                dice.click(lambda: str(random.randint(0, 99999)), None, seed, show_progress="hidden")
-
-            # ------------------------------------------------------------------ Compare
-            with gr.Tab("Compare with baseline"):
-                gr.Markdown("Generate from scratch with the **diffusion model** and the **GMM baseline** using the "
-                            "same seed, and listen to them side by side (proposal Section 8.1).")
-                with gr.Row():
-                    cmp_seed = gr.Textbox(label="Seed", placeholder="empty = random", scale=3, lines=1, max_lines=1)
-                    cmp_go = gr.Button("Generate both", variant="primary", scale=1)
-                cmp_sampler = sampler_radio(studio)
-                cmp_status = gr.HTML(status_html("Ready." if studio.baseline else
-                                                 "No baseline connected: only the model column will be filled."))
-                with gr.Row():
-                    with gr.Column():
-                        cmp_a = gr.Audio(label=f"Model: {studio.model.name}", interactive=False)
-                        cmp_a_mel = gr.Image(interactive=False, height=180, show_label=False, elem_classes="nn-mel")
-                    with gr.Column():
-                        cmp_b = gr.Audio(label="Baseline" + (f": {studio.baseline.name}" if studio.baseline else ""),
-                                         interactive=False)
-                        cmp_b_mel = gr.Image(interactive=False, height=180, show_label=False, elem_classes="nn-mel")
-
-                def on_compare(seed_text, sampler_key):
-                    seed_value = parse_seed(seed_text)
-                    if seed_value is None:
-                        seed_value = random.randint(0, 99999)
-                    results = {}
-                    for which in ["model"] + (["baseline"] if studio.baseline else []):
-                        yield (status_html(f"Generating with the {which} (seed {seed_value})…", 0.1 if which == "model" else 0.6),
-                               *([gr.skip()] * 4))
-                        final = None
-                        request = Request(None, 1.0, seed_value, which=which,
-                                          sampler=(sampler_key or None) if which == "model" else None)
-                        for kind, payload in run_generation(request, f"compare-{which}"):
-                            if kind == "result":
-                                final = payload[0]
-                        results[which] = final
-                    a, b = results.get("model"), results.get("baseline")
-                    yield (status_html(f"Done · seed {seed_value}", 1.0),
-                           gr_audio(a.output_audio, a.sample_rate) if a else None, mel_image(a.output_mel) if a else None,
-                           gr_audio(b.output_audio, b.sample_rate) if b else None, mel_image(b.output_mel) if b else None)
-
-                cmp_go.click(on_compare, [cmp_seed, cmp_sampler], [cmp_status, cmp_a, cmp_a_mel, cmp_b, cmp_b_mel],
-                             show_progress="hidden", concurrency_limit=1, concurrency_id="model")
-
-            # ------------------------------------------------------------------ Samples
-            with gr.Tab("Precomputed samples"):
+                # ------------------------------------------------------------ Samples
                 bank = studio.bank
-                if bank is None or len(bank) == 0:
-                    gr.Markdown("No precomputed samples loaded. Generating a clip from scratch takes many network "
-                                "evaluations, so the team can prepare samples ahead of time: put WAV files in a "
-                                "folder (names starting with `diffusion_`, `baseline_` or `guided_`, or an "
-                                "`index.json`, see `nocturne/samples.py`) and start the app with `--samples <folder>`.")
-                else:
-                    choices = [bank.label(i) for i in bank.items]
-                    with gr.Row():
-                        pick = gr.Dropdown(choices, value=choices[0], label=f"{len(choices)} samples", scale=4)
-                        rnd = gr.Button("🎲 Random", scale=1)
-                    with gr.Row():
-                        with gr.Column():
-                            s_in = gr.Audio(label="Input (guided samples)", interactive=False)
-                        with gr.Column():
+                if bank is not None and len(bank) > 0:
+                    with gr.Tab("Samples"):
+                        choices = [bank.label(i) for i in bank.items]
+                        with gr.Row(equal_height=True):
+                            pick = gr.Dropdown(choices, value=choices[0], label=f"{len(choices)} ready-made samples",
+                                               scale=4)
+                            rnd = gr.Button("Pick one at random", scale=1)
+                        with gr.Row():
+                            s_in = gr.Audio(label="What it started from", interactive=False)
                             s_out = gr.Audio(label="Sample", interactive=False, autoplay=True)
-                    s_mel = gr.Image(interactive=False, height=180, show_label=False, elem_classes="nn-mel")
-                    s_meta = gr.JSON(label="Details")
+                        s_mel = gr.Image(interactive=False, height=170, show_label=False, elem_classes="nn-mel")
+                        s_meta = gr.JSON(label="Details")
 
-                    def on_pick(label):
-                        item = bank.find(label)
-                        if item is None:
-                            return None, None, None, {}
-                        y = audio.load_audio(item["path"], 22050)
-                        meta = {k: v for k, v in item.items() if k not in ("path", "input_path")}
-                        return (item.get("input_path"), item["path"], mel_image(audio.display_mel(y, 22050)), meta)
+                        def on_pick(label):
+                            item = bank.find(label)
+                            if item is None:
+                                return None, None, None, {}
+                            y = audio.load_audio(item["path"], 22050)
+                            meta = {k: v for k, v in item.items() if k not in ("path", "input_path")}
+                            return (item.get("input_path"), item["path"], mel_image(audio.display_mel(y, 22050)), meta)
 
-                    pick.change(on_pick, pick, [s_in, s_out, s_mel, s_meta])
-                    rnd.click(lambda: random.choice(choices), None, pick)
+                        pick.change(on_pick, pick, [s_in, s_out, s_mel, s_meta])
+                        rnd.click(lambda: random.choice(choices), None, pick)
 
-            # ------------------------------------------------------------------ About
-            with gr.Tab("How it works"):
-                gr.Markdown(ABOUT)
+                # ------------------------------------------------------------ About
+                with gr.Tab("About"):
+                    gr.Markdown(ABOUT, elem_classes="nn-about")
+
+        # Switching views happens in the browser (a class on <body>), so the device keeps its state.
+        back.click(None, None, None, js="() => { document.body.classList.remove('nn-studio-mode'); }")
 
     return demo
 
 
 ABOUT = """
-**Noise to Nocturne** turns any sound into solo piano with a denoising diffusion model trained on
-mel-spectrograms of MAESTRO piano recordings (07-380, Fall 2026).
+### What this is
+Noise to Nocturne turns a short sound into solo piano. It is a diffusion model trained on spectrograms of piano
+recordings from the MAESTRO dataset, made for 07-380 (AI & ML II), Fall 2026.
 
-**Two functions, one flow.** With no recording, the model starts from pure Gaussian noise and generates a new
-clip from scratch (Function 1). With a recording, noise is added to its spectrogram first, and the model
-generates a new version from that point (Function 2, after SDEdit, Meng et al. 2022).
+### How it works
+**With a recording**, the model first adds noise to the recording's spectrogram, then takes the noise away step by
+step, the way it learned to on piano music. What comes out is piano that follows your recording
+(the SDEdit method, Meng et al. 2022).
 
-**The strength slider** is the share of the recording's signal power replaced by noise, 1 − ᾱ(t₀), which the model
-converts to a starting step t₀. Small values keep your notes, rhythm and also the flaws of the recording. Large values
-give the model more freedom: the result sounds more like real piano but follows the recording less. At 1 the recording
-has no influence at all: this is generation from scratch. The preset buttons are the noise levels of our experiment.
+**Without a recording**, it starts from pure noise and writes something new.
 
-**Hum or whistle?** The melody route first tracks the pitch of your sound (pYIN, Mauch & Dixon 2014) and renders it
-as clean sine tones, which then go to the model instead of the raw recording.
+**The Change setting** is how much noise goes in first. A little keeps your notes, your rhythm and also your
+mistakes. More sounds more like real piano but follows you less. All the way up, nothing of the recording is left.
 
-**Chroma similarity** compares the pitch classes of your sound and of the result frame by frame
-(1 = the same notes), a live version of the faithfulness measure in our experiment.
+**Humming or whistling?** Tick the box and the app first finds the melody (pYIN pitch tracking) and plays it as
+clean tones; the model works from those instead of the raw sound.
 
-**The embodied agent.** The computer listens through its microphone and plays the generated piano on its speaker:
-tick "Play the result on this computer's speaker" here, or run the hands-free agent with `python -m nocturne agent`.
+**Note match** compares which notes sound over time in your recording and in the result. 1 means the same notes.
+
+### The device
+The device view is the embodied agent: it listens through the microphone, makes the piano, and plays it on this
+computer's speakers. Hands-free keeps it going: it waits for you to play, answers, then listens again.
+The same agent runs without a screen: `python -m nocturne agent`.
 """
 
 
@@ -510,6 +517,7 @@ def launch(model: PianoModel | None = None, baseline: PianoModel | None = None, 
     allowed = list(launch_kwargs.pop("allowed_paths", None) or [])
     allowed += [str(EXAMPLES_DIR)] + ([str(Path(samples).resolve())] if samples else [])
     launch_kwargs["allowed_paths"] = allowed
-    launch_kwargs.setdefault("theme", gr.themes.Soft(primary_hue="indigo", secondary_hue="violet"))
+    launch_kwargs.setdefault("theme", make_theme())
     launch_kwargs.setdefault("css", CSS)
+    launch_kwargs.setdefault("js", FORCE_DARK_JS)
     return demo.queue(default_concurrency_limit=4).launch(**launch_kwargs)

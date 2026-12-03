@@ -1,8 +1,7 @@
 """Write synthetic example inputs for the GUI and the tests (run once: python examples/make_examples.py).
 
-These stand in for the kinds of rough input in proposal Section 7 until the team's
-own phone recordings exist (drop real recordings in this folder and they appear in
-the GUI's example list too):
+They cover the kinds of rough input the project targets until real phone recordings
+are added (recordings placed in this folder also appear in the GUI's example list):
 
   twinkle_sine.wav     a melody rendered with sine waves ("synthesized rendering")
   twinkle_rough.wav    the same melody, slightly out of tune, with mains hum, hiss and room echo

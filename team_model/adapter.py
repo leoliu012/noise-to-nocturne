@@ -1,8 +1,8 @@
-"""Connects the team's v6 latent diffusion model to the app (nocturne.model_api.PianoModel).
+"""Connects the latent diffusion model (design version 6) to the application as a PianoModel.
 
 The networks, the noise schedule, the reverse process and the project decoder are the
-team's own code (v6_notebook.py, copied from Train_LatentDiffusion_Colab.ipynb). This file
-only does the plumbing around them:
+training notebook's own code (v6_notebook.py, copied from Train_LatentDiffusion_Colab.ipynb).
+This file implements the pipeline around them:
 
     recording -> level (-20 dBFS RMS, peak 0.99) -> mel exactly as the data notebook makes it
               -> pad to 1024 frames with silence -> Mel-VAE posterior mean -> z0 = (mu - m) / s
@@ -41,12 +41,12 @@ from . import v6_notebook as nb
 DEFAULT_DIR = Path(os.environ.get("NOCTURNE_V6_DIR", Path(__file__).resolve().parent.parent / "models" / "v6"))
 
 SAMPLERS = {
-    "notebook": "Original DDPM (the notebook's sampler)",
-    "x0_clipped": "DDPM with clipped x̂₀ (clip_denoised fix)",
+    "notebook": "Original",
+    "x0_clipped": "Clipped",
 }
-SAMPLER_HELP = ("Original: the training notebook's sampler, unchanged; from scratch it currently gives silence "
-                "or noise. Clipped: each step clamps the predicted clean latent to the range of real latents "
-                "(as DDPM and Improved DDPM do with images); same result whenever nothing is clamped.")
+SAMPLER_HELP = ("Original is the training notebook's sampler; from scratch it gives silence or noise. Clipped keeps "
+                "each step inside the range of the training data (clip_denoised), which fixes that. On recordings "
+                "they sound the same.")
 RANGE_FILE = "latent_range.json"
 RANGE_QUANTILE = 0.0005  # per channel, both tails: the clamp keeps the middle 99.9% of real values
 
@@ -185,7 +185,7 @@ class LatentDiffusionPiano(PianoModel):
             gen = torch.Generator(device=self.device).manual_seed(seed)
             z = torch.randn((1, *self.latent_shape), device=self.device, generator=gen)
         else:
-            report(0.01, "encoding your sound with the Mel-VAE", None)
+            report(0.01, "reading your recording", None)
             mel_in = self.to_mel(self.level(recording))
             frames = min(mel_in.shape[1], nb.FRAMES)
             z0 = self.encode(mel_in)
@@ -201,7 +201,7 @@ class LatentDiffusionPiano(PianoModel):
             stepper = _Stepper(self, t0, frames, report)
             z = nb.reverse_process(stepper, z, [t0], seed)
 
-        report(0.9, "decoding: Mel-VAE, then the project decoder (Griffin-Lim + 48 passes)", None)
+        report(0.9, "turning the spectrogram into sound", None)
         mel_out = self.decode(z)[:, :frames]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)  # librosa 1.0 renamed griffinlim's random_state
@@ -236,7 +236,7 @@ class _Stepper:
             if self.clamp is not None:
                 x0 = x0.clamp(*self.clamp)
             preview = self.owner.decode(x0)[:, : self.frames]
-        self.report(0.03 + 0.85 * self.done / self.t0, f"denoising: t = {step} ({self.done}/{self.t0})", preview)
+        self.report(0.03 + 0.85 * self.done / self.t0, f"step {self.done} of {self.t0}", preview)
         return eps
 
 
@@ -285,7 +285,7 @@ def latent_range(folder: Path, model: LatentDiffusionPiano):
     m, s = model.m.flatten().tolist(), float(model.s)
     cache = folder / RANGE_FILE
     if cache.exists():
-        saved = json.loads(cache.read_text())
+        saved = json.loads(cache.read_text(encoding="utf-8"))
         if np.allclose(saved.get("m", []), m) and abs(saved.get("s", 0) - s) < 1e-6:
             return as_tensors(saved["lo"], saved["hi"])
 
@@ -306,7 +306,7 @@ def latent_range(folder: Path, model: LatentDiffusionPiano):
     hi = np.quantile(values, 1 - RANGE_QUANTILE, axis=1).tolist()
     try:
         cache.write_text(json.dumps(dict(lo=lo, hi=hi, quantile=RANGE_QUANTILE, source=source,
-                                         positions=int(values.shape[1]), m=m, s=s), indent=1))
+                                         positions=int(values.shape[1]), m=m, s=s), indent=1), encoding="utf-8")
     except OSError:
         pass  # read-only folder: measure again next time
     return as_tensors(lo, hi)

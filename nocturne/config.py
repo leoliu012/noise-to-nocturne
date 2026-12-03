@@ -1,4 +1,4 @@
-"""Display settings for spectrogram pictures (proposal Table 2).
+"""Display settings for spectrogram pictures (the project's shared mel settings).
 
 These are only used to *draw* spectrograms when the model does not provide its
 own to_mel(), and by the stand-in. The model's real mel pipeline belongs to the

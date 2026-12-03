@@ -1,4 +1,4 @@
-"""The embodied agent: a computer that listens and plays the generated piano back (proposal Section 11).
+"""The embodied agent: a computer that listens and plays the generated piano back.
 
     IDLE -> LISTENING -> RECORDING -> THINKING -> PLAYING -> IDLE -> ...
 
@@ -187,8 +187,9 @@ class Agent:
     # -- status -------------------------------------------------------------------
 
     def _print_state(self, state: State, message: str):
-        icons = {State.IDLE: "·", State.LISTENING: "👂", State.RECORDING: "🎙", State.THINKING: "🎹", State.PLAYING: "🔊"}
-        sys.stdout.write("\r\033[K" + f"{icons.get(state, '')} {state.value.upper():<9} {message}\n")
+        labels = {State.IDLE: "ready", State.LISTENING: "listening", State.RECORDING: "recording",
+                  State.THINKING: "composing", State.PLAYING: "playing"}
+        sys.stdout.write("\r\033[K" + f"{labels.get(state, state.value).upper():<10} {message}\n")
         sys.stdout.flush()
 
     def _set(self, state: State, message: str = ""):
@@ -239,7 +240,7 @@ class Agent:
             if self.s.trigger == "enter":
                 return self._listen_push_to_talk(blocks, rate)
             # 1) room noise floor
-            self._set(State.LISTENING, "measuring room noise, stay quiet for a moment…")
+            self._set(State.LISTENING, "Measuring the room. Stay quiet for a second…")
             room = []
             end = time.time() + self.s.calibrate_s
             while time.time() < end and not self._stop.is_set():
@@ -248,8 +249,8 @@ class Agent:
                 except queue.Empty:
                     pass
             floor = vad.calibrate(room)
-            self._set(State.LISTENING, f"play, sing or hum something (room noise {floor:.0f} dB, "
-                                       f"starts above {vad.start_threshold_db:.0f} dB)  Ctrl+C to quit")
+            self._set(State.LISTENING, f"Go ahead: play, sing or hum. (Room {floor:.0f} dB, starts above "
+                                       f"{vad.start_threshold_db:.0f} dB.) Ctrl+C quits.")
             # 2) wait for a take
             last_meter = 0.0
             while not self._stop.is_set():
@@ -260,11 +261,11 @@ class Agent:
                 prev = vad.state
                 st = vad.feed(b)
                 if st == "recording" and prev == "waiting":
-                    self._set(State.RECORDING, "recording… (stops after a pause)")
+                    self._set(State.RECORDING, "Stops when you pause.")
                 if st in ("done", "too_short"):
                     if st == "too_short":
                         vad.reset()
-                        self._set(State.LISTENING, "too short, still listening")
+                        self._set(State.LISTENING, "Too short. Still listening.")
                         continue
                     break
                 if time.time() - last_meter > 0.1:
@@ -283,11 +284,11 @@ class Agent:
             pass
 
     def _listen_push_to_talk(self, blocks: "queue.Queue[np.ndarray]", rate: int):
-        self._set(State.LISTENING, "press Enter to start recording")
+        self._set(State.LISTENING, "Press Enter to start.")
         input()
         while not blocks.empty():
             blocks.get_nowait()
-        self._set(State.RECORDING, "recording… press Enter to stop")
+        self._set(State.RECORDING, "Press Enter to stop.")
         done = threading.Event()
         threading.Thread(target=lambda: (input(), done.set()), daemon=True).start()
         take = []
@@ -324,7 +325,8 @@ class Agent:
                 sys.stdout.write(f"\r\033[K   {int(frac * 100):3d}%  {msg}")
                 sys.stdout.flush()
 
-        what = "generating from scratch" if take is None else f"strength {self.s.strength:.2f}"
+        what = ("Writing something new…" if take is None
+                else f"Turning it into piano (change {self.s.strength:.2f})…")
         self._set(State.THINKING, what)
         gen = self.studio.generate(req, progress=progress)
         sys.stdout.write("\r\033[K")
@@ -336,12 +338,12 @@ class Agent:
             y = audio.trim_silence(y)
             take = (y, rate)
             self.safe_cue("got_it")
-            self._set(State.THINKING, f"got {len(y) / rate:.1f} s of sound")
+            self._set(State.THINKING, f"Got {len(y) / rate:.1f} s.")
         gen = self.respond(take)
         folder = self.studio.log(gen, tag="agent")
-        summary = self.summary(gen) + (f"  saved {folder}" if folder else "")
+        summary = self.summary(gen) + (f" Saved in {folder}" if folder else "")
         if self.s.echo and gen.input_audio is not None:
-            self._set(State.PLAYING, "your take")
+            self._set(State.PLAYING, "Your take, played back.")
             self.play(gen.input_audio, gen.sample_rate)
             time.sleep(0.3)
         self._set(State.PLAYING, summary)
@@ -351,16 +353,11 @@ class Agent:
 
     @staticmethod
     def summary(gen: Generation) -> str:
-        parts = [gen.model_name]
-        if gen.from_scratch:
-            parts.append("from scratch")
-        else:
-            parts.append(f"t0={gen.info.get('t0')}")
-        parts.append(f"seed {gen.seed}")
+        what = "Something new" if gen.from_scratch else "Your take on piano"
+        text = f"{what}, made in {gen.seconds:.1f} s. Seed {gen.seed}"
         if gen.faithfulness is not None:
-            parts.append(f"chroma similarity {gen.faithfulness:.2f}")
-        parts.append(f"{gen.seconds:.1f}s")
-        return " · ".join(parts)
+            text += f", note match {gen.faithfulness:.2f}"
+        return text + "."
 
     def run(self, once: bool = False):
         try:
@@ -374,7 +371,7 @@ class Agent:
         except KeyboardInterrupt:
             pass
         finally:
-            self._set(State.IDLE, "bye")
+            self._set(State.IDLE, "Bye.")
 
 
 # ---------------------------------------------------------------------------
@@ -395,9 +392,9 @@ def run_agent(args, studio: Studio) -> int:
     model = studio.pick(args.which)
     vad = VADSettings(max_seconds=min(args.max_seconds, studio.input_limit(model)), end_silence_s=args.silence)
     agent = Agent(studio, settings, vad)
-    print(f"Noise to Nocturne agent · {model.name}")
+    print(f"Noise to Nocturne, hands-free. Model: {model.name}")
     if not getattr(model, "is_trained_model", True):
-        print("  (no trained model connected: answers come from the stand-in synthesizer, not the diffusion model)")
+        print("No trained model loaded, so you will hear a simple synthesizer, not the diffusion model.")
     if args.scratch:
         agent.interact(None)
     elif args.file:
