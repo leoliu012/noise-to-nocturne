@@ -50,6 +50,22 @@ python -m nocturne gui --model team_model:load --checkpoint ckpt/ema.pt \
 ```
 
 The module must be importable from the folder you run the command in (a `.py` file, not a notebook cell).
+`team_model/` is a worked example: the v6 latent diffusion model, run with
+`--model team_model:load --checkpoint models/v6`.
+
+A model that can run in more than one way (for example two samplers) can say so. The GUI then shows a
+switch, and `--sampler <key>` picks the default:
+
+```python
+class MyModel(PianoModel):
+    samplers = {"ddpm": "DDPM, 1000 steps", "ddim": "DDIM, 50 steps"}   # first key = default
+    sampler_help = "One line shown under the switch."
+
+    def generate(self, recording, strength, seed, progress=None, sampler="ddpm"):
+        ...
+```
+
+Models without `samplers` are called exactly as before.
 
 In Python or Colab, pass the objects directly (a class defined in a notebook cell works here):
 

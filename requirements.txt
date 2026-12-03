@@ -6,3 +6,4 @@ soundfile
 sounddevice      # agent and local speaker playback only; not needed on Colab
 matplotlib
 pytest
+torch            # the team's latent diffusion model (team_model/); the stand-in runs without it

@@ -166,6 +166,10 @@ def details_html(gen: Generation, saved: Path | None = None) -> str:
         rows.append(("Starting step t<sub>0</sub>", f"{info.pop('t0')}" + (f" of {info.pop('T')}" if "T" in info else "")))
     if "alpha_bar_t0" in info:
         rows.append(("Kept signal power ᾱ<sub>t0</sub>", f"{float(info.pop('alpha_bar_t0')):.3g}"))
+    if "sampler" in info:
+        rows.append(("Sampler", html.escape(str(info.pop("sampler")))))
+    elif gen.sampler:
+        rows.append(("Sampler", html.escape(gen.sampler)))
     rows.append(("Seed", f"<b>{gen.seed}</b> (type it in the seed box to repeat this result)"))
     if gen.faithfulness is not None:
         rows.append(("Chroma similarity to your sound", f"<b>{gen.faithfulness:.2f}</b> (1 = same notes; live readout)"))
@@ -186,6 +190,14 @@ def details_html(gen: Generation, saved: Path | None = None) -> str:
         warn += f'<div class="nn-warnbox">{html.escape(str(note))}</div>'
     body = "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in rows)
     return f'<div class="nn-details">{warn}<table>{body}</table></div>'
+
+
+def sampler_radio(studio: Studio) -> gr.Radio:
+    """The model's sampler switch; hidden when the model offers no choice."""
+    options = dict(getattr(studio.model, "samplers", None) or {})
+    return gr.Radio([(label, key) for key, label in options.items()], value=studio.sampler_choice(studio.model),
+                    label="Sampler", info=getattr(studio.model, "sampler_help", "") or None,
+                    visible=len(options) > 1)
 
 
 def parse_seed(value) -> int | None:
@@ -278,9 +290,9 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
 
     # -- Studio tab handlers ----------------------------------------------------------
 
-    def on_generate(audio_in, route, strength, seed_text, play_on_speaker, scratch=False):
+    def on_generate(audio_in, route, strength, seed_text, play_on_speaker, sampler_key=None, scratch=False):
         request = Request(audio=None if scratch else audio_in, strength=float(strength),
-                          seed=parse_seed(seed_text), route=route, which="model")
+                          seed=parse_seed(seed_text), route=route, which="model", sampler=sampler_key or None)
         skip = gr.skip()
         busy, idle = gr.update(interactive=False), gr.update(interactive=True)
         speaker.stop()
@@ -343,6 +355,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                         with gr.Row():
                             seed = gr.Textbox(label="Seed", placeholder="empty = random", scale=3, lines=1, max_lines=1)
                             dice = gr.Button("🎲 New seed", scale=1, size="sm")
+                        sampler = sampler_radio(studio)
                         play_local = gr.Checkbox(value=speaker.available, visible=speaker.available,
                                                  label="Play the result on this computer's speaker")
                         with gr.Row():
@@ -364,12 +377,13 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                 details = gr.HTML("")
 
                 gen_outputs = [in_player, in_mel, out_player, out_mel, status, details, go, scratch_btn, stop]
-                ev1 = go.click(on_generate, [audio_in, route, strength, seed, play_local], gen_outputs,
+                ev1 = go.click(on_generate, [audio_in, route, strength, seed, play_local, sampler], gen_outputs,
                                show_progress="hidden", concurrency_limit=1, concurrency_id="model")
-                def on_scratch(audio_value, route_value, strength_value, seed_text, play_value):
-                    yield from on_generate(audio_value, route_value, strength_value, seed_text, play_value, scratch=True)
+                def on_scratch(audio_value, route_value, strength_value, seed_text, play_value, sampler_value):
+                    yield from on_generate(audio_value, route_value, strength_value, seed_text, play_value,
+                                           sampler_value, scratch=True)
 
-                ev2 = scratch_btn.click(on_scratch, [audio_in, route, strength, seed, play_local], gen_outputs,
+                ev2 = scratch_btn.click(on_scratch, [audio_in, route, strength, seed, play_local, sampler], gen_outputs,
                                         show_progress="hidden", concurrency_limit=1, concurrency_id="model")
                 stop.click(on_stop, None, [status, go, scratch_btn, stop], cancels=[ev1, ev2])
 
@@ -389,6 +403,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                 with gr.Row():
                     cmp_seed = gr.Textbox(label="Seed", placeholder="empty = random", scale=3, lines=1, max_lines=1)
                     cmp_go = gr.Button("Generate both", variant="primary", scale=1)
+                cmp_sampler = sampler_radio(studio)
                 cmp_status = gr.HTML(status_html("Ready." if studio.baseline else
                                                  "No baseline connected: only the model column will be filled."))
                 with gr.Row():
@@ -400,7 +415,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                                          interactive=False)
                         cmp_b_mel = gr.Image(interactive=False, height=180, show_label=False, elem_classes="nn-mel")
 
-                def on_compare(seed_text):
+                def on_compare(seed_text, sampler_key):
                     seed_value = parse_seed(seed_text)
                     if seed_value is None:
                         seed_value = random.randint(0, 99999)
@@ -409,7 +424,9 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                         yield (status_html(f"Generating with the {which} (seed {seed_value})…", 0.1 if which == "model" else 0.6),
                                *([gr.skip()] * 4))
                         final = None
-                        for kind, payload in run_generation(Request(None, 1.0, seed_value, which=which), f"compare-{which}"):
+                        request = Request(None, 1.0, seed_value, which=which,
+                                          sampler=(sampler_key or None) if which == "model" else None)
+                        for kind, payload in run_generation(request, f"compare-{which}"):
                             if kind == "result":
                                 final = payload[0]
                         results[which] = final
@@ -418,7 +435,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                            gr_audio(a.output_audio, a.sample_rate) if a else None, mel_image(a.output_mel) if a else None,
                            gr_audio(b.output_audio, b.sample_rate) if b else None, mel_image(b.output_mel) if b else None)
 
-                cmp_go.click(on_compare, [cmp_seed], [cmp_status, cmp_a, cmp_a_mel, cmp_b, cmp_b_mel],
+                cmp_go.click(on_compare, [cmp_seed, cmp_sampler], [cmp_status, cmp_a, cmp_a_mel, cmp_b, cmp_b_mel],
                              show_progress="hidden", concurrency_limit=1, concurrency_id="model")
 
             # ------------------------------------------------------------------ Samples
@@ -485,9 +502,9 @@ tick "Play the result on this computer's speaker" here, or run the hands-free ag
 
 
 def launch(model: PianoModel | None = None, baseline: PianoModel | None = None, samples: str | None = None,
-           sessions_dir: str | None = "sessions", **launch_kwargs):
+           sessions_dir: str | None = "sessions", sampler: str | None = None, **launch_kwargs):
     """Start the GUI. In Colab: launch(model=my_model, share=True)."""
-    studio = Studio(model, baseline, samples=samples, sessions_dir=sessions_dir)
+    studio = Studio(model, baseline, samples=samples, sessions_dir=sessions_dir, sampler=sampler)
     demo = build_app(studio)
     # Gradio only serves files from the working directory and temp unless told otherwise.
     allowed = list(launch_kwargs.pop("allowed_paths", None) or [])

@@ -6,7 +6,7 @@ import textwrap
 
 import numpy as np
 import pytest
-from conftest import SR, TWINKLE, FakeModel
+from conftest import SR, TWINKLE, FakeModel, FakeSamplerModel
 
 from nocturne import audio, melody
 from nocturne.engine import Studio
@@ -17,7 +17,7 @@ from nocturne.samples import SampleBank
 # -- model interface ---------------------------------------------------------------
 
 def test_load_model_passes_only_accepted_arguments(tmp_path, monkeypatch):
-    (tmp_path / "team_model.py").write_text(textwrap.dedent("""
+    (tmp_path / "fake_team_model.py").write_text(textwrap.dedent("""
         import numpy as np
         from nocturne.model_api import ModelOutput, PianoModel
 
@@ -34,11 +34,11 @@ def test_load_model_passes_only_accepted_arguments(tmp_path, monkeypatch):
             return m
     """))
     monkeypatch.syspath_prepend(str(tmp_path))
-    m = load_model("team_model:Diffusion", checkpoint="ema.pt", device="cuda")   # class takes no device
+    m = load_model("fake_team_model:Diffusion", checkpoint="ema.pt", device="cuda")   # class takes no device
     assert m.checkpoint == "ema.pt"
-    m = load_model("team_model:load", checkpoint="ema.pt", device="mps")
+    m = load_model("fake_team_model:load", checkpoint="ema.pt", device="mps")
     assert m.device == "mps"
-    sys.modules.pop("team_model", None)
+    sys.modules.pop("fake_team_model", None)
 
 
 def test_load_model_rejects_non_models(tmp_path, monkeypatch):
@@ -100,11 +100,15 @@ def test_sample_bank(tmp_path):
 def test_build_app(tmp_path):
     import gradio as gr
 
-    from nocturne.app import build_app, strength_html
+    from nocturne.app import build_app, sampler_radio, strength_html
 
     audio.save_wav(tmp_path / "diffusion_a.wav", np.zeros(SR, np.float32), SR)
-    for studio in (Studio(), Studio(FakeModel(), FakeModel(guided=False), samples=tmp_path)):
+    for studio in (Studio(), Studio(FakeModel(), FakeModel(guided=False), samples=tmp_path),
+                   Studio(FakeSamplerModel(), sampler="fixed")):
         assert isinstance(build_app(studio), gr.Blocks)
+    radio = sampler_radio(Studio(FakeSamplerModel(), sampler="fixed"))
+    assert radio.visible and radio.value == "fixed" and [c[1] for c in radio.choices] == ["plain", "fixed"]
+    assert not sampler_radio(Studio()).visible
     html = strength_html(Studio(), 0.5)
     assert "t<sub>0</sub> = 496" in html  # the proposal's cosine schedule: alpha_bar = 0.5 -> t0 = 496
     assert "from scratch" in strength_html(Studio(), 1.0)

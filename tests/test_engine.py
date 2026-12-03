@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 import pytest
-from conftest import SR, FakeModel
+from conftest import SR, FakeModel, FakeSamplerModel
 
 from nocturne.engine import Request, Studio
 from nocturne.model_api import Cancelled, ModelOutput, PianoModel
@@ -98,3 +98,25 @@ def test_standin_follows_strength(twinkle):
     close = studio.generate(Request((SR, twinkle), 0.05, seed=2)).faithfulness
     free = studio.generate(Request((SR, twinkle), 0.95, seed=2)).faithfulness
     assert close > free
+
+
+def test_sampler_switch_reaches_the_model():
+    model = FakeSamplerModel()
+    Studio(model).generate(Request(None, seed=1))
+    assert model.calls[-1]["sampler"] == "plain"                       # the model's first sampler
+    gen = Studio(model, sampler="fixed").generate(Request(None, seed=1))
+    assert model.calls[-1]["sampler"] == "fixed" and gen.sampler == "fixed"   # the studio's default (--sampler)
+    gen = Studio(model, sampler="fixed").generate(Request(None, seed=1, sampler="plain"))
+    assert model.calls[-1]["sampler"] == "plain" and gen.metadata()["sampler"] == "plain"   # the GUI switch
+    assert gen.info["sampler"] == "Plain sampler"
+    with pytest.raises(ValueError, match="no sampler"):
+        Studio(model).generate(Request(None, seed=1, sampler="nope"))
+    with pytest.raises(ValueError, match="choose one of"):
+        Studio(model, sampler="nope")
+
+
+def test_models_without_samplers_get_no_sampler_argument(fake_model):
+    gen = Studio(fake_model).generate(Request(None, seed=1))   # FakeModel.generate has no sampler parameter
+    assert gen.sampler is None
+    with pytest.raises(ValueError, match="offers no choice"):
+        Studio(fake_model, sampler="x0_clipped")

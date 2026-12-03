@@ -47,6 +47,19 @@ class FakeModel(PianoModel):
         return ModelOutput(y, None, {"from_scratch": recording is None})
 
 
+class FakeSamplerModel(FakeModel):
+    """A FakeModel that offers two samplers and records which one it was asked for."""
+
+    samplers = {"plain": "Plain sampler", "fixed": "Fixed sampler"}
+    sampler_help = "Two ways to sample."
+
+    def generate(self, recording, strength, seed, progress=None, sampler="plain"):
+        out = super().generate(recording, strength, seed, progress)
+        self.calls[-1]["sampler"] = sampler
+        out.info["sampler"] = self.samplers[sampler]
+        return out
+
+
 @pytest.fixture
 def fake_model():
     return FakeModel()

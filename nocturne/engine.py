@@ -33,6 +33,7 @@ class Request:
     seed: int | None = None        # None: a random seed, reported back so any result can be repeated
     route: str = "direct"          # "direct", or "melody": pYIN -> sine rendering first (for humming)
     which: str = "model"           # "model" or "baseline"
+    sampler: str | None = None     # a key of model.samplers; None: the studio's default
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Generation:
     seconds: float = 0.0
     input_cut_to: float | None = None              # seconds, when the take was longer than the model accepts
     faithfulness: float | None = None              # chroma similarity between take and output
+    sampler: str | None = None                     # key of model.samplers, for models that have several
     info: dict = field(default_factory=dict)
 
     @property
@@ -78,6 +80,10 @@ class Generation:
         return paths
 
 
+def samplers_of(model: PianoModel) -> dict[str, str]:
+    return dict(getattr(model, "samplers", None) or {})
+
+
 def _json_default(v):
     if isinstance(v, (np.floating, np.integer)):
         return v.item()
@@ -89,9 +95,14 @@ def _json_default(v):
 class Studio:
     def __init__(self, model: PianoModel | None = None, baseline: PianoModel | None = None,
                  samples: str | Path | None = None, sessions_dir: str | Path | None = None,
-                 max_input_seconds: float = 60.0):
+                 max_input_seconds: float = 60.0, sampler: str | None = None):
         self.model: PianoModel = model if model is not None else StandIn()
         check_model(self.model)
+        if sampler is not None and sampler not in samplers_of(self.model):
+            offered = list(samplers_of(self.model))
+            raise ValueError(f"{self.model.name} has no sampler {sampler!r}"
+                             + (f"; choose one of {offered}" if offered else " (it offers no choice of sampler)"))
+        self.sampler = sampler
         if baseline is not None:
             check_model(baseline)
         self.baseline = baseline
@@ -107,6 +118,17 @@ class Studio:
                 raise ValueError("No baseline model loaded.")
             return self.baseline
         return self.model
+
+    def sampler_choice(self, model: PianoModel, requested: str | None = None) -> str | None:
+        """The sampler key to use: the requested one, else the studio's default, else the model's first."""
+        options = samplers_of(model)
+        if not options:
+            return None
+        if requested is not None:
+            if requested not in options:
+                raise ValueError(f"{model.name} has no sampler {requested!r}; choose one of {list(options)}")
+            return requested
+        return self.sampler if self.sampler in options else next(iter(options))
 
     def describe_strength(self, strength: float) -> dict:
         try:
@@ -170,7 +192,8 @@ class Studio:
             y_cond = None
 
         strength = float(np.clip(request.strength, 0.0, 1.0)) if y_cond is not None else 1.0
-        out = model.generate(y_cond, strength, seed, progress)
+        sampler = self.sampler_choice(model, request.sampler)
+        out = model.generate(y_cond, strength, seed, progress, **({"sampler": sampler} if sampler else {}))
         y_out = audio.to_mono_float(out.audio)
         if y_out.size == 0 or not np.all(np.isfinite(y_out)):
             raise RuntimeError(f"{model.name} returned empty or non-finite audio")
@@ -190,7 +213,7 @@ class Studio:
             conditioning_audio=y_cond, model_name=model.name,
             is_trained_model=bool(getattr(model, "is_trained_model", True)),
             strength=strength, seed=seed, route=request.route, seconds=round(time.time() - started, 2),
-            input_cut_to=cut, faithfulness=faith, info=info)
+            input_cut_to=cut, faithfulness=faith, sampler=sampler, info=info)
 
     def log(self, gen: Generation, tag: str = "") -> Path | None:
         """Save under sessions_dir/<time>-<tag>/ ; the takes can later join the experiment's input set."""

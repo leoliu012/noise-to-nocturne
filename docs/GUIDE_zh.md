@@ -15,7 +15,7 @@
   `recording` 是录音（`None` 表示从零生成），`strength` 就是滑块值 1 − ᾱ(t₀)，`seed` 保证结果可复现。
   `progress` 用来更新进度条和实时预览；用户按 Stop 时它会抛出 `Cancelled`，让生成停下来。
 
-模型训练好之前，`standin.py` 里的占位模型让整套软件能跑起来：它用 pYIN 追踪旋律，再用简单的合成器发声，**不是扩散模型**，界面上会一直显示黄色警告。
+不加 `--model` 时，`standin.py` 里的占位模型让整套软件不用权重也能跑起来：它用 pYIN 追踪旋律，再用简单的合成器发声，**不是扩散模型**，界面上会一直显示黄色警告。
 
 ## 2. 一次生成的完整流程（`engine.py` 里的 `Studio.generate`）
 
@@ -49,7 +49,7 @@
 
 ## 5. 测试
 
-`tests/` 里有 23 个测试，不需要麦克风或扬声器：
+`tests/` 里有 32 个测试，不需要麦克风或扬声器（其中 7 个用组员的真实权重检查模型接线和两种采样，没有权重时自动跳过）：
 
 - 用一个假模型检查界面传给模型的东西对不对（采样率、长度、强度、种子）；
 - 停止按钮能不能真的停下生成；
@@ -57,9 +57,23 @@
 - 旋律追踪在 “Twinkle” 上能不能完全识别对；
 - 界面能不能正常搭起来，滑块读数对不对（ᾱ = 0.5 时 t₀ 应该是 496，和 proposal 一致）。
 
-## 6. 还需要组员给你的东西
+## 6. 组员的模型已经接上（`team_model/`）
 
-1. 一个实现了 `PianoModel` 的模型对象（模板在 `docs/model_template.py`）。
-2. GMM 基线，也包装成 `PianoModel`，并设 `supports_guided = False`。
-3. 一个装着预计算样本的文件夹（`diffusion_*.wav`、`baseline_*.wav`）。
-4. 一个公开的 GitHub 仓库地址，填进 `notebooks/gui_colab.ipynb` 的 `REPO_URL`。
+```bash
+./.venv/bin/python -m nocturne gui --model team_model:load --checkpoint models/v6
+```
+
+- `models/v6` 就是训练 notebook 的 `checkpoints/v6` 文件夹，至少要有 `latent_unet.pt` 和 `mel_vae.pt`（不进 git）。
+- `team_model/v6_notebook.py`：把 notebook 里的网络（MelVAE、LatentUNet）、噪声调度、采样循环（`reverse_process`）和声码器（`decode_mel`）**原样拷贝**过来。模型代码不是我们写的，notebook 改了就重新拷一遍。权重是严格加载的，代码和权重对不上会直接报错。
+- `team_model/adapter.py`：只负责「接线」。录音先统一响度（−20 dBFS），再按数据 notebook 的方法算梅尔谱（和组员存的评估片段对比，误差 0.002 dB）。接着用 VAE 编码成潜变量，在 t₀ 加噪后用组员的采样循环去噪，最后用 VAE 解码回梅尔谱，再转成声音。采样时每一步都会更新进度条和实时预览；按 Stop 会抛出 `Cancelled`，生成随即停下。
+- 速度（M 系列 Mac，MPS）：U-Net 每步约 30 ms，强度 0.5 约 20 秒，从零生成约 35 秒。
+- **采样开关（Sampler）**：Studio 和 Compare 两个标签页里都有，两个选项：
+  - 「Original DDPM」：notebook 原来的采样，一行没改。从零生成会出静音或满屏噪声，notebook 自带的 `ldm_check.png` 也是这样，引导生成则正常。
+  - 「clipped x̂₀」：每一步把预测的干净潜变量 x̂₀ 截到真实潜变量的范围内，也就是 DDPM 和 Improved DDPM 参考代码里的 `clip_denoised`，它们截的是图片像素的 [−1, 1]。截断范围取训练潜变量每个通道的 0.05% 和 99.95% 分位数，第一次加载时算好，缓存成 `latent_range.json`。没有发生截断时，结果和原版一样（误差 4×10⁻⁵，有测试检查）。
+  - 默认是原版；启动时加 `--sampler x0_clipped` 就默认用修法。每次生成保存的记录里都写了用的是哪个采样器。原因和证据见 `team_model/README.md`。
+
+## 7. 还需要组员给你的东西
+
+1. GMM 基线包装成 `PianoModel`，并设 `supports_guided = False`（权重 `baseline_pca_gmm.joblib` 已经在 zip 里）。
+2. 一个装着预计算样本的文件夹（`diffusion_*.wav`、`baseline_*.wav`）。
+3. 一个公开的 GitHub 仓库地址，填进 `notebooks/gui_colab.ipynb` 的 `REPO_URL`。

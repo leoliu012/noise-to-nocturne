@@ -63,6 +63,11 @@ class PianoModel(ABC):
     supports_guided: bool = True
     #: False only for the app's stand-in; the GUI then warns that output is not from a trained model
     is_trained_model: bool = True
+    #: optional ways to run the model, {key: label}; the first is the default. When there is more than
+    #: one, the GUI shows a switch. When not empty, generate() is called with sampler=<key>.
+    samplers: dict[str, str] = {}
+    #: optional one-line explanation shown under the switch
+    sampler_help: str = ""
 
     @abstractmethod
     def generate(self, recording: np.ndarray | None, strength: float, seed: int,
@@ -75,6 +80,7 @@ class PianoModel(ABC):
                    1 - alpha_bar(t0) (proposal Section 11). 1 means generation from scratch.
         seed       the same seed and inputs must give the same output.
         progress   call it now and then; it raises Cancelled if the user pressed Stop.
+        A model with `samplers` also receives sampler=<key> as a keyword argument.
         """
 
     # -- optional: makes the GUI more informative ------------------------------------

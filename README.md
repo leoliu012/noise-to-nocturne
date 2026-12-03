@@ -6,8 +6,10 @@ plays the generated piano on its speaker). The diffusion model, the GMM baseline
 built by the rest of the team and plug in through one interface, `PianoModel`
 (see [docs/INTEGRATION.md](docs/INTEGRATION.md)).
 
-Until the trained model is connected, a clearly labelled **stand-in** (pitch tracking plus a simple
-synthesizer, nothing learned) lets everything run end to end.
+The team's trained v6 latent diffusion model (Mel-VAE + latent U-Net) is connected through
+`team_model/`, which uses the training notebook's own network, sampling and decoder code. Without
+`--model`, a clearly labelled **stand-in** (pitch tracking plus a simple synthesizer, nothing learned)
+lets everything run without the weights.
 
 ## What it does
 
@@ -48,12 +50,20 @@ On macOS the first microphone use asks for permission for the terminal app.
 ./.venv/bin/python -m nocturne devices                      # microphones and speakers
 ```
 
-With the trained model (the team's module that returns a `PianoModel`):
+With the team's trained model: put the notebook's `checkpoints/v6` folder (at least `latent_unet.pt`
+and `mel_vae.pt`) at `models/v6` (the weights are not in git), then
 
 ```bash
-./.venv/bin/python -m nocturne gui   --model team_model:load --checkpoint ckpt/ema.pt
-./.venv/bin/python -m nocturne agent --model team_model:load --checkpoint ckpt/ema.pt --strength 0.5
+./.venv/bin/python -m nocturne gui   --model team_model:load --checkpoint models/v6
+./.venv/bin/python -m nocturne agent --model team_model:load --checkpoint models/v6 --strength 0.5
 ```
+
+It picks CUDA, then Apple MPS, then CPU (`--device` overrides). On an M-series Mac one U-Net step takes
+about 30 ms, so strength 0.5 (496 steps) takes about 20 s and generation from scratch (1000 steps) about
+35 s, including the decoder. Guided generation works; generation from scratch gives silence or noise with
+the notebook's sampler, exactly as in the notebook's own `ldm_check.png`. The GUI's **Sampler** switch
+(or `--sampler x0_clipped`) turns on a fix that clamps the predicted clean latent each step and makes
+generation from scratch work (see `team_model/README.md`).
 
 Useful agent options: `--push-to-talk` (Enter starts and stops a take, for noisy rooms), `--route melody`
 (for humming), `--seed 7`, `--input-device` / `--output-device`, `--no-cues`, `--scratch`.
@@ -77,6 +87,9 @@ nocturne/
   samples.py     precomputed samples folder
   viz.py         spectrogram pictures
   cli.py         python -m nocturne {gui, agent, devices}
+team_model/
+  v6_notebook.py the team's networks, schedule, reverse process and decoder, copied unchanged
+  adapter.py     wraps them as a PianoModel (audio -> mel -> latent -> sampling -> audio, progress, Stop)
 docs/            INTEGRATION.md (for the model team), model_template.py, GUIDE_zh.md
 examples/        make_examples.py and the synthetic example inputs
 notebooks/       gui_colab.ipynb
