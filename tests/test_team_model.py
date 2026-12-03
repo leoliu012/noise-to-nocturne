@@ -82,10 +82,15 @@ def test_stop_interrupts_sampling(model):
 
 
 @needs_weights
-def test_clipped_sampler_equals_the_notebook_when_nothing_is_clamped(model):
+def test_clipped_sampler_equals_the_notebook_when_nothing_is_clamped(model, monkeypatch):
     from team_model import v6_notebook as nb
     from team_model.adapter import reverse_process_clipped
 
+    # Compare the two formulas in plain float32. On a CUDA GPU the UNet otherwise runs under bfloat16
+    # autocast (about three significant digits) and cuDNN may use TF32; either one rounds the samplers'
+    # tiny float32 differences apart, and after 30 steps they differ by about 2e-3.
+    monkeypatch.setattr(nb, "AMP", {**nb.AMP, "enabled": False})
+    monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
     z = torch.randn((1, *model.latent_shape), device=model.device, generator=torch.Generator(device=model.device).manual_seed(0))
     inf = torch.tensor(float("inf"), device=model.device)
     a = nb.reverse_process(model.unet, z, [30], seed=4)
