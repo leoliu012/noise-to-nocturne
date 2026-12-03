@@ -184,13 +184,6 @@ body {background: #0c0c0b;}
 .dv-mark {font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-size: 21px;
   letter-spacing: .02em; color: #e6dfd2; white-space: nowrap;
   text-shadow: 0 -1px 0 rgba(0,0,0,.75), 0 1px 0 rgba(255,255,255,.06);}
-.dv-plate {display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 5px; min-width: 0;
-  background: linear-gradient(180deg, #1b1a18, #151413);
-  box-shadow: inset 0 1px 2px rgba(0,0,0,.75), 0 1px 0 rgba(255,255,255,.06);
-  font: 500 10.5px/1.3 var(--mono); color: #a39d92;}
-.dv-plate b {font-size: 8.5px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: #6f6a62;}
-.dv-model {white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-.dv-model.demo {color: var(--amber);}
 .dv-mic {display: flex; align-items: center; gap: 8px; flex: none;}
 .dv-mic-holes {width: 22px; height: 11px;
   background: radial-gradient(circle, #050505 1.4px, transparent 1.9px) 0 0 / 5.5px 5.5px;}
@@ -451,7 +444,6 @@ body {background: #0c0c0b;}
 .dv-sw-body:has(input:not(:checked)) .dv-sw-pos:first-child,
 .dv-sw-body:has(input:checked) .dv-sw-pos:last-child {color: #ece5d7;}
 .dv-sampkeys {display: flex; gap: 8px;}
-.dv-bottom .dv-plate {margin-left: auto; max-width: 48%;}
 
 /* phones and tall windows: one column */
 @media (max-width: 820px) {
@@ -474,6 +466,5 @@ body {background: #0c0c0b;}
   .dv-screw.tr, .dv-screw.br {right: 14px;}
   .dv-bottom {flex-direction: column; align-items: stretch;}
   .dv-switches {justify-content: space-between; gap: 16px;}
-  .dv-bottom .dv-plate {margin-left: 0; max-width: 100%; align-self: center;}
 }
 """

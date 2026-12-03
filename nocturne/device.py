@@ -384,7 +384,6 @@ DEVICE_HTML = """
           aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
       </div>
     </div>
-    <span class="dv-plate"><b>Model</b><span class="dv-model"></span></span>
   </div>
  </div>
 </div>
@@ -436,9 +435,6 @@ DEVICE_JS = r"""
   const slides = new Map(), leds = [], arcLeds = [];
 
   // ---- setup -----------------------------------------------------------------------------
-  const modelEl = $('.dv-model');
-  modelEl.textContent = cfg.trained ? cfg.model : 'demo sound, no trained model loaded';
-  modelEl.classList.toggle('demo', !cfg.trained);
   for (let i = 0; i < LEDS; i++) {
     const led = document.createElement('i');
     led.style.setProperty('--a', (i * 360 / LEDS) + 'deg');
