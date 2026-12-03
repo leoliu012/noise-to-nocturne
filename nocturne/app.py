@@ -1,9 +1,10 @@
 """The GUI. Two views of the same model:
 
 Device   the whole window is one instrument: tap (or go hands-free), play a few notes, hear piano back
-         on this computer's speaker. Built for full screen. See device.py.
-Studio   every setting, for experiments: recording or upload, the Change slider, seed, sampler,
-         both spectrograms and the numbers; plus Compare (model vs. baseline) and Samples when loaded.
+         through the computer's default audio output. Built for full screen. See device.py.
+Studio   (open with ?studio after the address) every setting, for experiments: recording or upload, the
+         Change slider, seed, sampler, both spectrograms and the numbers; plus Compare (model vs.
+         baseline) and Samples when loaded.
 
 Run locally:   python -m nocturne gui [--model module:factory --checkpoint ckpt.pt]
 In Colab:      from nocturne.app import launch; launch(model=my_model, share=True)
@@ -319,7 +320,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
     with gr.Blocks(title="Noise to Nocturne") as demo:
         # ---------------------------------------------------------------- Device view
         with gr.Column(elem_id="nn-device-view"):
-            device_panel(DeviceBackend(studio, speaker, model_lock))
+            device_panel(DeviceBackend(studio, model_lock))
 
         # ---------------------------------------------------------------- Studio view
         with gr.Column(elem_id="nn-studio-view"):
@@ -476,7 +477,8 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
                     gr.Markdown(ABOUT, elem_classes="nn-about")
 
         # Switching views happens in the browser (a class on <body>), so the device keeps its state.
-        back.click(None, None, None, js="() => { document.body.classList.remove('nn-studio-mode'); }")
+        back.click(None, None, None, js="() => { document.body.classList.remove('nn-studio-mode'); "
+                                        "history.replaceState(null, '', location.pathname); }")
 
     return demo
 

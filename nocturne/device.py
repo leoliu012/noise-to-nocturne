@@ -2,14 +2,14 @@
 
 It is the hands-free agent (agent.py) with a face. The browser records, so it works wherever the page is
 open; it notices when you stop playing and sends the take here. Python runs the same Studio.generate
-as the Studio view, behind the same lock, and plays the answer on this computer's speaker, or sends
-it back to the browser when there is no speaker or the switch is off.
+as the Studio view, behind the same lock, and sends the answer back as a WAV. The browser plays it on the
+computer's default audio output, which is what lets the panel pause and seek.
 
 The last HISTORY pieces stay on the device ("Recent"), and are read back from sessions/ when the app
 starts, so they survive a restart.
 
 The page talks to DeviceBackend through Gradio server functions: device_start, device_poll (about four
-times a second while the model works), device_stop, device_history, device_play and device_audio.
+times a second while the model works), device_stop, device_history and device_audio.
 """
 
 from __future__ import annotations
@@ -79,9 +79,8 @@ class _Job:
 
 
 class DeviceBackend:
-    def __init__(self, studio: Studio, speaker, lock: threading.Lock | None = None, history_size: int = HISTORY):
+    def __init__(self, studio: Studio, lock: threading.Lock | None = None, history_size: int = HISTORY):
         self.studio = studio
-        self.speaker = speaker
         self.lock = lock or threading.Lock()
         self.jobs: dict[str, _Job] = {}
         self.history_size = history_size
@@ -96,7 +95,6 @@ class DeviceBackend:
             "model": model.name,
             "trained": bool(getattr(model, "is_trained_model", True)),
             "guided": bool(getattr(model, "supports_guided", True)),
-            "speaker": bool(self.speaker.available),
             "max_seconds": round(min(self.studio.input_limit(model), 12.0) - 0.15, 2),
             "strength": DEFAULT_STRENGTH,
             "t0": [None if v is None else int(v) for v in t0] if any(v is not None for v in t0) else [],
@@ -138,8 +136,7 @@ class DeviceBackend:
         sampler = sampler if sampler in samplers_of(model) else None      # unknown key: the default
         request = Request(audio=take, strength=strength, seed=None, route="direct", which="model",
                           sampler=sampler)
-        on_computer = bool(data.get("speaker")) and self.speaker.available
-        threading.Thread(target=self._run, args=(job, request, on_computer), daemon=True).start()
+        threading.Thread(target=self._run, args=(job, request), daemon=True).start()
         picture = picture_url(self.studio.picture(take[1], model)) if take else None
         return {"job": job.id, "picture": picture, "waiting": self.lock.locked()}
 
@@ -166,20 +163,11 @@ class DeviceBackend:
         job = self.jobs.get(str(data.get("job"))) if isinstance(data, dict) else None
         if job is not None:
             job.cancel.set()
-        self.speaker.stop()
         return {"ok": True}
 
     def recent(self, data=None) -> list[dict]:
         with self._history_lock:
             return [e["public"] for e in self.history]
-
-    def play(self, data) -> dict:
-        """Play a kept piece on this computer's speaker."""
-        entry = self._find(data)
-        if entry is None or not self.speaker.available:
-            return {"ok": False}
-        self.speaker.play(entry["audio"], entry["sr"])
-        return {"ok": True}
 
     def audio_of(self, data) -> dict:
         """A kept piece as a WAV data URL, for playing in the browser."""
@@ -255,7 +243,7 @@ class DeviceBackend:
         for old in sorted(self.jobs.values(), key=lambda j: j.created)[:-8]:
             self.jobs.pop(old.id, None)
 
-    def _run(self, job: _Job, request: Request, on_computer: bool):
+    def _run(self, job: _Job, request: Request):
         def progress(fraction: float, message: str = "", preview=None):
             if job.cancel.is_set():
                 raise Cancelled()
@@ -270,12 +258,8 @@ class DeviceBackend:
                 job.state = "working"
                 gen = self.studio.generate(request, progress)
             self.studio.log(gen, tag="device")
-            played = on_computer and self.speaker.available
-            if played:
-                self.speaker.play(gen.output_audio, gen.sample_rate)
             public = self._keep_generation(gen)
-            job.result = {**public, "on_computer": played,
-                          "audio": None if played else wav_url(gen.output_audio, gen.sample_rate)}
+            job.result = {**public, "audio": wav_url(gen.output_audio, gen.sample_rate)}
             job.state = "done"
         except Cancelled:
             job.state = "stopped"
@@ -297,15 +281,12 @@ def device_panel(backend: DeviceBackend) -> gr.HTML:
     def device_history(data):
         return backend.recent(data)
 
-    def device_play(data):
-        return backend.play(data)
-
     def device_audio(data):
         return backend.audio_of(data)
 
     return gr.HTML(value="", html_template=DEVICE_HTML, js_on_load=DEVICE_JS, apply_default_css=False,
                    config=backend.config(), elem_id="nn-device",
-                   server_functions=[device_start, device_poll, device_stop, device_history, device_play,
+                   server_functions=[device_start, device_poll, device_stop, device_history,
                                      device_audio])
 
 
@@ -314,10 +295,7 @@ DEVICE_HTML = """
  <div class="dv-panel">
   <i class="dv-screw tl"></i><i class="dv-screw tr"></i><i class="dv-screw bl"></i><i class="dv-screw br"></i>
   <header class="dv-top">
-    <div class="dv-brand">
-      <span class="dv-mark">Noise to Nocturne</span>
-      <span class="dv-plate"><b>Model</b><span class="dv-model"></span></span>
-    </div>
+    <div class="dv-brand"><span class="dv-mark">Noise to Nocturne</span></div>
     <div class="dv-mic" title="Microphone. The light is on while it listens.">
       <span class="dv-mic-holes"></span><span class="dv-mic-led"></span><span class="dv-silk">Mic</span>
     </div>
@@ -375,7 +353,7 @@ DEVICE_HTML = """
         <span class="dv-silk">Something<br>new</span>
       </div>
     </div>
-    <div class="dv-knobwrap">
+    <div class="dv-knobwrap dv-recentwrap">
       <span class="dv-silk">Recent</span>
       <div class="dv-dial">
         <div class="dv-dots"></div>
@@ -384,6 +362,16 @@ DEVICE_HTML = """
         <span class="dv-knob-shine"></span>
       </div>
       <div class="dv-dial-ends"><span class="dv-silk dv-silk-dim">New</span><span class="dv-silk dv-silk-dim">Old</span></div>
+    </div>
+    <div class="dv-knobwrap dv-seekwrap">
+      <span class="dv-silk">Play / Pause</span>
+      <div class="dv-dial dv-seekdial">
+        <div class="dv-arc"></div>
+        <div class="dv-knob dv-seek" role="slider" tabindex="0" aria-label="Playback position. Push to play or pause, turn to move."
+             aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="dv-knob-cap"></span><i class="dv-knob-mark"></i></div>
+        <span class="dv-knob-shine"></span>
+      </div>
+      <div class="dv-dial-ends"><span class="dv-silk dv-silk-dim">0:00</span><span class="dv-silk dv-silk-dim dv-seek-end">0:00</span></div>
     </div>
   </section>
 
@@ -395,13 +383,8 @@ DEVICE_HTML = """
         <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-hands"
           aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
       </div>
-      <div class="dv-sw dv-spk-wrap">
-        <span class="dv-silk">Play on</span>
-        <label class="dv-sw-body"><span class="dv-sw-pos">Browser</span><input type="checkbox" class="dv-spk"
-          aria-label="Play on this computer's speaker"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">Computer</span></label>
-      </div>
     </div>
-    <button class="dv-key dv-key-sm dv-studio" type="button">Open the Studio</button>
+    <span class="dv-plate"><b>Model</b><span class="dv-model"></span></span>
   </div>
  </div>
 </div>
@@ -412,7 +395,7 @@ DEVICE_JS = r"""
   const root = element.querySelector('.dv');
   if (!root || root.dataset.ready) return;
   root.dataset.ready = '1';
-  const cfg = Object.assign({model: '', trained: true, guided: true, speaker: false, max_seconds: 11.7,
+  const cfg = Object.assign({model: '', trained: true, guided: true, max_seconds: 11.7,
     strength: 0.5, t0: [], T: null, change_words: [], scratch_words: '', samplers: [], sampler: null,
     sampler_help: '', history_size: 10}, props.config || {});
   const $ = (s) => root.querySelector(s);
@@ -423,8 +406,9 @@ DEVICE_JS = r"""
   const playKey = $('.dv-playkey'), playLed = $('.dv-play-led'), newBtn = $('.dv-new'), newLed = $('.dv-new-led');
   const fader = $('.dv-fader'), range = $('.dv-range'), rangeVal = $('.dv-range-val'), tEl = $('.dv-t');
   const wordsEl = $('.dv-words'), knob = $('.dv-knob'), dial = $('.dv-dial'), dotsEl = $('.dv-dots');
-  const hands = $('.dv-hands'), spk = $('.dv-spk'), fullBtn = $('.dv-full'), micLed = $('.dv-mic-led');
-  const SILENCE = 1.6, PREROLL = 0.35, MIN_HEARD = 0.25, LEDS = 40;
+  const hands = $('.dv-hands'), fullBtn = $('.dv-full'), micLed = $('.dv-mic-led');
+  const seek = $('.dv-seek'), seekDial = $('.dv-seekdial'), arcEl = $('.dv-arc'), seekEnd = $('.dv-seek-end');
+  const SILENCE = 1.6, PREROLL = 0.35, MIN_HEARD = 0.25, LEDS = 40, ARC = 25, SEEK_STEP = 0.5;
   const N = Math.max(2, cfg.history_size), STEP = 270 / (N - 1);      // knob positions over a 270 degree sweep
   const IDLE_WORDS = cfg.guided ? 'Play me a few notes, hum or whistle. I’ll answer on piano.'
                                 : 'This model only writes new pieces. Press the big button to hear one.';
@@ -436,18 +420,20 @@ DEVICE_JS = r"""
     stop: svg('<rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.8"></rect>'),
     cancel: svg('<path d="M4.3 3.1 8 6.8l3.7-3.7 1.2 1.2L9.2 8l3.7 3.7-1.2 1.2L8 9.2l-3.7 3.7-1.2-1.2L6.8 8 3.1 4.3z"></path>'),
     play: svg('<path d="M4.6 2.5v11l8.6-5.5z"></path>'),
+    pause: svg('<rect x="3.6" y="2.8" width="3" height="10.4" rx="1"></rect><rect x="9.4" y="2.8" width="3" height="10.4" rx="1"></rect>'),
     spark: svg('<path d="M8 1.5c.4 3 1.6 5.2 6.5 6.5-4.9 1.3-6.1 3.5-6.5 6.5-.4-3-1.6-5.2-6.5-6.5C6.4 6.7 7.6 4.5 8 1.5z"></path>'),
   };
   const ORB_LABEL = {idle: 'Listen', waiting: 'Start recording now', listening: 'Stop recording',
                      thinking: 'Cancel', playing: 'Stop playing'};
 
   let state = 'idle', job = null, seen = 0, thinkingWords = '', frac = 0, scratchJob = false, waitingStudio = false;
-  let items = [], sel = 0, playing = null, playStart = 0, invite = false;     // kept pieces, newest first
+  let items = [], sel = 0, playing = null, invite = false;        // kept pieces (newest first), the one sounding
+  let deck = {id: null, audio: null}, scrub = null, cue = null;    // the audio element for the piece on screen
   const samplers = cfg.samplers || [];
   let sampler = cfg.sampler || (samplers[0] && samplers[0][0]) || null;
   let mic = null, rec = null, level = -90, levels = [], raf = 0, lastPush = 0, smooth = 0;
-  let playTimer = 0, player = null, drag = null, wheelAcc = 0;
-  const slides = new Map(), leds = [];
+  let drag = null, wheelAcc = 0, seekWheel = 0;
+  const slides = new Map(), leds = [], arcLeds = [];
 
   // ---- setup -----------------------------------------------------------------------------
   const modelEl = $('.dv-model');
@@ -466,6 +452,12 @@ DEVICE_JS = r"""
     b.style.setProperty('--a', (-135 + i * STEP) + 'deg');
     dotsEl.appendChild(b);
   }
+  for (let i = 0; i < ARC; i++) {
+    const led = document.createElement('i');
+    led.style.setProperty('--a', (-135 + i * 270 / (ARC - 1)) + 'deg');
+    arcEl.appendChild(led);
+    arcLeds.push(led);
+  }
   const ticks = $('.dv-ticks');
   for (let i = 0; i <= 10; i++) {
     const t = document.createElement('i');
@@ -479,8 +471,6 @@ DEVICE_JS = r"""
   if (!cfg.guided) root.querySelectorAll('.dv-change').forEach((el) => { el.style.display = 'none'; });
   showStrength();
   buildSampler();
-  spk.checked = !!cfg.speaker;
-  if (!cfg.speaker) $('.dv-spk-wrap').style.display = 'none';
   setKnob(knobAngle(0), false);
   setState('idle', IDLE_WORDS);
   server.device_history({}).then((list) => {
@@ -541,7 +531,6 @@ DEVICE_JS = r"""
     micLed.classList.toggle('on', s === 'waiting' || s === 'listening');
     const meter = (x) => x === 'waiting' || x === 'listening';
     if (meter(s) && !meter(was)) { levels = []; hideSketch(); clearCanvas(); }
-    if (s !== 'playing') head.classList.remove('on');
     if (words !== undefined) say(words, err);
     refresh();
     loop();
@@ -558,11 +547,6 @@ DEVICE_JS = r"""
     if (s < 86400) return Math.floor(s / 3600) + ' h ago';
     return new Date(when * 1000).toLocaleDateString();
   }
-  function elapsed() {
-    if (!playing) return 0;
-    const t = player ? player.currentTime : (performance.now() - playStart) / 1000;
-    return Math.max(0, Math.min(playing.duration, t || 0));
-  }
   function pieceWords(p) {
     return (p.scratch ? 'Something new' : 'Your take on piano') + ', from ' + ago(p.when) + '. Press PLAY to hear it.';
   }
@@ -577,12 +561,15 @@ DEVICE_JS = r"""
   }
 
   // ---- what the panel shows --------------------------------------------------------------
-  function refresh() { updateStatus(); renderKeys(); renderDial(); renderFacts(); placeSlides(false); }
+  function refresh() { updateStatus(); renderKeys(); renderDial(); renderFacts(); placeSlides(false); renderTransport(true); }
   function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
   function updateStatus() {
     const p = cur(), pos = items.length ? 'Recent ' + (sel + 1) + ' / ' + items.length : '';
     let l = '', r = '';
-    if (state === 'idle') { l = pos; r = items.length > 1 ? 'Turn Recent to browse' : ''; }
+    if (state === 'idle') {
+      if (p && position() > 0.05) { l = '❚❚ Paused' + (pos ? ' · ' + (sel + 1) + ' / ' + items.length : ''); r = fmt(position()) + ' / ' + fmt(duration()); }
+      else { l = pos; r = items.length > 1 ? 'Turn Recent to browse' : ''; }
+    }
     else if (state === 'waiting') { l = '● Hands-free, listening'; r = pos; }
     else if (state === 'listening') { l = '● Recording'; r = rec ? fmt(Math.floor(rec.len)) : '0:00'; }
     else if (state === 'thinking') {
@@ -590,16 +577,16 @@ DEVICE_JS = r"""
       r = Math.round(100 * frac) + '%';
     } else if (state === 'playing' && playing) {
       l = '▶ Playing' + (pos ? ' · ' + (sel + 1) + ' / ' + items.length : '');
-      r = fmt(elapsed()) + ' / ' + fmt(playing.duration);
+      r = fmt(position()) + ' / ' + fmt(duration());
     }
     setText(statusL, l);
     setText(statusR, r);
   }
   function renderKeys() {
     const p = cur(), on = !!(playing && p && playing.id === p.id), can = !!p && !busy();
-    playKey.innerHTML = on ? ICON.stop : ICON.play;
+    playKey.innerHTML = on ? ICON.pause : ICON.play;
     playKey.classList.toggle('down', on);
-    playKey.setAttribute('aria-label', on ? 'Stop' : p ? 'Play the piece on screen' : 'Nothing to play yet');
+    playKey.setAttribute('aria-label', on ? 'Pause' : p ? 'Play the piece on screen' : 'Nothing to play yet');
     playLed.classList.toggle('on', on);
     playLed.classList.toggle('ready', !on && can);
     playLed.classList.toggle('pulse', !on && can && invite);
@@ -635,6 +622,7 @@ DEVICE_JS = r"""
     i = Math.max(0, Math.min(items.length - 1, i));
     if (i === sel) { if (!opts.dragging) setKnob(knobAngle(sel), true); return; }
     if (playing) stopAndRest(null);                 // turning the dial stops what is playing
+    unloadDeck();
     sel = i;
     invite = false;
     if (!opts.dragging) setKnob(knobAngle(sel), true);
@@ -700,13 +688,23 @@ DEVICE_JS = r"""
     clearCanvas();
   }
   function hideSketch() { sketch.classList.remove('on'); tag.textContent = ''; }
-  function sweep(d) {
-    head.style.transition = 'none';
-    head.style.left = '0px';
-    head.classList.add('on');
-    void head.offsetWidth;
-    head.style.transition = 'left ' + d + 's linear';
-    head.style.left = 'calc(100% - 2px)';
+  function renderTransport(animate) {           // the Play / Pause knob, its lights and the playhead
+    const p = cur(), d = p ? duration() : 0, t = p ? position() : 0, f = d ? Math.min(1, t / d) : 0;
+    const live = !!p && !busy();
+    seek.style.transition = animate ? '' : 'none';
+    seek.style.setProperty('--rot', (-135 + 270 * f).toFixed(1) + 'deg');
+    const n = Math.round(f * (ARC - 1));
+    arcLeds.forEach((led, i) => {
+      const v = !live ? '0' : i < n ? '1' : i === n ? '2' : '0';
+      if (led.dataset.l !== v) led.dataset.l = v;
+    });
+    head.classList.toggle('on', live && (!!playing || !!scrub || t > 0.05));
+    head.style.left = 'calc(' + (100 * f).toFixed(2) + '% - 1px)';
+    setText(seekEnd, fmt(d));
+    seek.setAttribute('aria-valuemax', String(Math.round(d * 10) / 10));
+    seek.setAttribute('aria-valuenow', String(Math.round(t * 10) / 10));
+    seek.setAttribute('aria-valuetext', p ? fmt(t) + ' of ' + fmt(d) : 'Nothing to play yet');
+    seekDial.classList.toggle('empty', !p);
   }
   function loop() { if (!raf) raf = requestAnimationFrame(tick); }
   function tick(now) {
@@ -718,6 +716,7 @@ DEVICE_JS = r"""
     if (meter) drawMeter(now, norm);
     drawRing(now);
     if (state === 'listening' || state === 'playing') updateStatus();
+    if (state === 'playing') renderTransport(false);
     if (state !== 'idle') raf = requestAnimationFrame(tick);
   }
   function drawRing(now) {
@@ -734,10 +733,10 @@ DEVICE_JS = r"""
       const n = Math.min(LEDS, Math.floor(frac * LEDS));
       for (let i = 0; i < n; i++) lit[i] = 1;
       if (n < LEDS) lit[n] = (now % 600) < 300 ? 2 : 0;
-    } else if (state === 'playing' && playing) {
-      const n = Math.min(LEDS, Math.round(elapsed() / Math.max(0.1, playing.duration) * LEDS));
+    } else if ((state === 'playing' && playing) || (state === 'idle' && cur() && position() > 0.05)) {
+      const n = Math.min(LEDS, Math.round(position() / duration() * LEDS));     // playback position
       for (let i = 0; i < n; i++) lit[i] = 1;
-      if (n < LEDS) lit[n] = 2;
+      if (state === 'playing' && n < LEDS) lit[n] = 2;
     }
     for (let i = 0; i < LEDS; i++) {
       const v = String(lit[i]);
@@ -898,7 +897,7 @@ DEVICE_JS = r"""
     let r;
     try {
       r = await server.device_start({pcm: pcm || null, rate: rate || 0, strength: pcm ? Number(range.value) : 1,
-                                     speaker: !!(spk.checked && cfg.speaker), sampler});
+                                     sampler});
     } catch (e) { return failed(e); }
     if (!r || r.error) return (r && r.error === 'quiet') ? quietTake() : failed(r && r.message);
     job = r.job; seen = 0;
@@ -924,9 +923,10 @@ DEVICE_JS = r"""
       job = null; frac = 1;
       const piece = r.result;
       items = [piece].concat(items.filter((x) => x.id !== piece.id)).slice(0, N);
+      unloadDeck();
       sel = 0;
       setKnob(knobAngle(0), true);
-      playPiece(piece, {fresh: true, alreadyOnComputer: !!piece.on_computer});
+      startPlay(piece, {fresh: true});
       syncReel(false);
     } else if (r.state === 'stopped') {
       job = null;
@@ -945,71 +945,110 @@ DEVICE_JS = r"""
     setState('idle', 'Something went wrong: ' + msg, true);
   }
 
-  // ---- playing -----------------------------------------------------------------------------
-  function togglePlay(p) {
-    if (!p || busy()) return;
-    if (playing && playing.id === p.id) stopAndRest();
-    else playPiece(p);
+  // ---- playing: one audio element for the piece on screen; the browser plays it on the default output --
+  function duration() {
+    const p = cur();
+    if (!p) return 0;
+    const a = deck.id === p.id ? deck.audio : null;
+    return Math.max(0.1, a && isFinite(a.duration) && a.duration > 0 ? a.duration : p.duration);
   }
-  async function playPiece(p, opts) {
-    opts = opts || {};
-    if (!p || (!opts.fresh && busy())) return;          // a press during a take or a run does nothing
-    stopPlayback();
-    if (rec) pauseListening();
-    const i = items.findIndex((x) => x.id === p.id);
-    if (i >= 0 && i !== sel) { sel = i; setKnob(knobAngle(sel), true); }
-    playing = p; invite = false;
-    playStart = performance.now();
-    const words = p.note || (opts.fresh ? (p.scratch ? 'Here’s something new.' : 'Here it is on piano.')
-                                        : (p.scratch ? 'Something new' : 'Your take on piano') + ', from ' + ago(p.when) + '.');
-    setState('playing', words);
-    sweep(p.duration);
-    const onComputer = !!opts.alreadyOnComputer || (!opts.fresh && !!(spk.checked && cfg.speaker));
-    if (onComputer) {
-      if (!opts.alreadyOnComputer) {
-        let ok = false;
-        try { ok = (await server.device_play({id: p.id})).ok; } catch (e) {}
-        if (!ok) { stopPlayback(); setState('idle', 'That piece is no longer on this computer.', true); return; }
-      }
-      if (playing !== p) return;
-      playStart = performance.now();
-      playTimer = setTimeout(endPlayback, (p.duration + 0.4) * 1000);
-      return;
-    }
+  function position() {
+    if (scrub) return scrub.pos;
+    if (cue !== null) return cue;
+    const p = cur();
+    return p && deck.id === p.id && deck.audio ? Math.min(duration(), deck.audio.currentTime || 0) : 0;
+  }
+  async function loadDeck(p) {
+    if (deck.id === p.id && deck.audio) return deck.audio;
     let url = p.audio;
     if (!url) {
       try { url = (await server.device_audio({id: p.id})).audio; } catch (e) {}
       if (url) p.audio = url;
     }
-    if (playing !== p) return;                          // stopped while loading
-    if (!url) { stopPlayback(); setState('idle', 'That piece is no longer available.', true); return; }
-    player = new Audio(url);
-    player.onended = endPlayback;
-    player.play().catch(() => { endPlayback(); say('The browser blocked the sound. Press PLAY.'); });
+    if (!url) return null;
+    if (deck.id === p.id && deck.audio) return deck.audio;        // loaded while we waited
+    unloadDeck();
+    const a = new Audio(url);
+    a.preload = 'auto';
+    a.onended = () => { if (deck.audio === a) endPlayback(); };
+    deck = {id: p.id, audio: a};
+    return a;
+  }
+  function unloadDeck() {
+    if (deck.audio) { deck.audio.onended = null; deck.audio.pause(); }
+    deck = {id: null, audio: null};
+  }
+  function togglePlay(p) {
+    if (!p || busy()) return;
+    if (playing && playing.id === p.id) pausePlay();
+    else startPlay(p);
+  }
+  async function startPlay(p, opts) {
+    opts = opts || {};
+    if (!p || (!opts.fresh && busy())) return;          // a press during a take or a run does nothing
+    if (rec) pauseListening();
+    const i = items.findIndex((x) => x.id === p.id);
+    if (i >= 0 && i !== sel) { unloadDeck(); sel = i; setKnob(knobAngle(sel), true); }
+    if (deck.id !== p.id) unloadDeck();
+    const from = position();
+    playing = p;
+    invite = false;
+    const words = p.note || (opts.fresh ? (p.scratch ? 'Here’s something new.' : 'Here it is on piano.')
+      : from > 0.05 ? 'Going on from ' + fmt(from) + '.'
+      : (p.scratch ? 'Something new' : 'Your take on piano') + ', from ' + ago(p.when) + '.');
+    setState('playing', words);
+    const a = await loadDeck(p);
+    if (playing !== p) return;                          // paused or stopped while it loaded
+    if (!a) { playing = null; setState('idle', 'That piece is no longer available.', true); return; }
+    if (a.ended || (a.currentTime || 0) >= duration() - 0.05) a.currentTime = 0;
+    a.play().catch(() => {
+      if (playing !== p) return;
+      playing = null;
+      setState('idle', 'The browser blocked the sound. Press PLAY.');
+    });
+  }
+  function pausePlay() {
+    if (!playing) return;
+    if (deck.audio) deck.audio.pause();
+    playing = null;
+    const words = 'Paused at ' + fmt(position()) + '. Press PLAY to go on.';
+    if (hands.checked) startWaiting(words); else setState('idle', words);
   }
   function endPlayback() {
     const was = playing;
-    clearTimeout(playTimer); playTimer = 0;
-    if (player) player.onended = null;
-    player = null;
     playing = null;
-    head.classList.remove('on');
+    if (deck.audio) deck.audio.currentTime = 0;          // the next PLAY starts from the top
     invite = !!was;
     if (state !== 'playing') { refresh(); return; }
     if (hands.checked) startWaiting('Your turn. Or press PLAY to hear it again.');
     else setState('idle', 'Press PLAY to hear it again, or play me something else.');
   }
-  function stopPlayback() {
+  function stopPlayback() {                              // stop and go back to the start
+    if (deck.audio) { deck.audio.pause(); try { deck.audio.currentTime = 0; } catch (e) {} }
     const was = playing;
-    clearTimeout(playTimer); playTimer = 0;
-    if (player) { player.onended = null; player.pause(); player = null; }
-    head.classList.remove('on');
-    if (was) { playing = null; server.device_stop({}); refresh(); }
+    playing = null;
+    if (was) refresh();
   }
   function stopAndRest(words) {                          // words: undefined = "Stopped.", null = keep the line
     stopPlayback();
     if (hands.checked) startWaiting(words || undefined);
     else setState('idle', words === null ? undefined : (words || 'Stopped.'));
+  }
+  async function seekTo(t) {
+    const p = cur();
+    if (!p || busy()) return;
+    t = Math.max(0, Math.min(duration() - 0.05, t));
+    cue = t;                                             // shown while the audio loads
+    const a = await loadDeck(p);
+    cue = null;
+    if (!a || cur() !== p) { renderTransport(true); return; }
+    a.currentTime = t;
+    if (playing === p) { if (a.paused) a.play().catch(() => {}); }
+    else { invite = false; say(t > 0.05 ? 'Press PLAY to play from ' + fmt(t) + '.' : pieceWords(p)); }
+    renderTransport(false);
+    updateStatus();
+    renderKeys();
+    if (state === 'idle') drawRing(performance.now());
   }
 
   // ---- controls --------------------------------------------------------------------------
@@ -1031,8 +1070,8 @@ DEVICE_JS = r"""
     if (hands.checked) { if (state === 'idle') startWaiting(); }
     else if (state === 'waiting') { pauseListening(); setState('idle', IDLE_WORDS); }
   });
-  function angleAt(e) {
-    const r = knob.getBoundingClientRect();
+  function angleAt(el, e) {
+    const r = el.getBoundingClientRect();
     return Math.atan2(e.clientX - (r.left + r.width / 2), (r.top + r.height / 2) - e.clientY) * 180 / Math.PI;
   }
   knob.addEventListener('pointerdown', (e) => {
@@ -1040,13 +1079,13 @@ DEVICE_JS = r"""
     e.preventDefault();
     knob.focus({preventScroll: true});
     try { knob.setPointerCapture(e.pointerId); } catch (err) {}
-    drag = {last: angleAt(e), rot: knobAngle(sel), x: e.clientX, y: e.clientY, moved: false};
+    drag = {last: angleAt(knob, e), rot: knobAngle(sel), x: e.clientX, y: e.clientY, moved: false};
     knob.classList.add('turning');
   });
   knob.addEventListener('pointermove', (e) => {
     if (!drag) return;
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
-    const a = angleAt(e);
+    const a = angleAt(knob, e);
     let d = a - drag.last;
     if (d > 180) d -= 360; else if (d < -180) d += 360;
     drag.last = a;
@@ -1090,15 +1129,59 @@ DEVICE_JS = r"""
     const i = Number(d.dataset.i);
     if (i < items.length) select(i);
   });
-  $('.dv-studio').addEventListener('click', () => {
-    hands.checked = false;
-    if (state === 'waiting' || state === 'listening') { rec = null; setState('idle', IDLE_WORDS); }
-    closeMic();
-    stopPlayback();
-    if (state === 'playing') setState('idle', IDLE_WORDS);
-    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
-    document.body.classList.add('nn-studio-mode');
-    window.scrollTo(0, 0);
+  seek.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    seek.focus({preventScroll: true});
+    try { seek.setPointerCapture(e.pointerId); } catch (err) {}
+    scrub = {pos: position(), last: angleAt(seek, e), x: e.clientX, y: e.clientY, moved: false};
+    seek.classList.add('turning');
+  });
+  seek.addEventListener('pointermove', (e) => {
+    if (!scrub) return;
+    if (Math.hypot(e.clientX - scrub.x, e.clientY - scrub.y) > 4) scrub.moved = true;
+    const a = angleAt(seek, e);
+    let d = a - scrub.last;
+    if (d > 180) d -= 360; else if (d < -180) d += 360;
+    scrub.last = a;
+    if (!scrub.moved || !cur() || busy()) return;
+    if (playing && deck.audio && !deck.audio.paused) deck.audio.pause();      // hold the sound while turning
+    scrub.pos = Math.max(0, Math.min(duration(), scrub.pos + d / 270 * duration()));
+    renderTransport(false);
+    updateStatus();
+    if (state === 'idle') drawRing(performance.now());
+  });
+  function endScrub(e) {
+    if (!scrub) return;
+    const s = scrub;
+    scrub = null;
+    seek.classList.remove('turning');
+    if (!s.moved) {                                      // a push: play or pause
+      renderTransport(true);
+      if (e.type === 'pointerup') togglePlay(cur());
+      return;
+    }
+    seekTo(s.pos);
+  }
+  seek.addEventListener('pointerup', endScrub);
+  seek.addEventListener('pointercancel', endScrub);
+  seekDial.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (!cur() || busy()) return;
+    seekWheel += Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (Math.abs(seekWheel) >= 40) { seekTo(position() + SEEK_STEP * Math.sign(seekWheel)); seekWheel = 0; }
+  }, {passive: false});
+  seek.addEventListener('keydown', (e) => {
+    const k = e.key;
+    if (k === 'Enter' || k === ' ') { e.preventDefault(); togglePlay(cur()); return; }
+    let to = null;
+    if (k === 'ArrowRight' || k === 'ArrowUp') to = position() + SEEK_STEP;
+    else if (k === 'ArrowLeft' || k === 'ArrowDown') to = position() - SEEK_STEP;
+    else if (k === 'Home') to = 0;
+    else if (k === 'End') to = duration() - SEEK_STEP;
+    else return;
+    e.preventDefault();
+    seekTo(to);
   });
   function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   fullBtn.addEventListener('click', () => {

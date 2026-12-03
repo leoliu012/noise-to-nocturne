@@ -183,17 +183,20 @@ The application is a Gradio web interface with two views, plus a hands-free agen
 
 **Device view.** The view that opens first, designed for full screen. The window becomes the front panel
 of a single machine: press the large button in the round speaker grille (or Space) and play, sing, hum or
-whistle. Recording stops when the performer stops, the model generates a piano version, and the result
-plays on the computer's speaker. An LED ring around the button shows the input level, the generation
-progress and the playback position, and a light next to the microphone is on whenever it listens. The
-screen shows the live level, the model's sketch while it generates, and the spectrogram of the piece. A
-fader sets how much the model may change the take (the strength 1 − ᾱ_t₀; its own small display shows
-t₀), PLAY plays the piece on the screen again, and SOMETHING NEW generates from scratch. The last ten
-pieces are kept across restarts: turning the RECENT knob (drag, scroll or arrow keys) slides through them
-on the screen, and pushing it plays the one shown. Slide switches choose the sampler, hands-free mode
-(the machine keeps listening for the next take) and whether sound plays in the browser or on the computer.
+whistle. Recording stops when the performer stops, the model generates a piano version, and the browser
+plays the result on the computer's default audio output. An LED ring around the button shows the input
+level, the generation progress and the playback position, and a light next to the microphone is on
+whenever it listens. The screen shows the live level, the model's sketch while it generates, and the
+spectrogram of the piece. A fader sets how much the model may change the take (the strength 1 − ᾱ_t₀; its
+own small display shows t₀), PLAY plays or pauses the piece on the screen, and SOMETHING NEW generates from
+scratch. The last ten pieces are kept across restarts: turning the RECENT knob (drag, scroll or arrow keys)
+slides through them on the screen, and pushing it plays the one shown. The PLAY / PAUSE knob follows the
+piece as it plays, with a ring of lights for the position: push it to play or pause, turn it to move
+through the piece. Slide switches choose the sampler and hands-free mode (the machine keeps listening for
+the next take).
 
-**Studio view.** The view for experiments:
+**Studio view.** The view for experiments, opened by adding `?studio` to the address
+(for example `http://127.0.0.1:7860/?studio`):
 
 * record or upload any sound, or leave the input empty to generate from scratch;
 * the strength slider with its t₀, a seed field for reproducible results, and the choice of sampler;
@@ -385,13 +388,34 @@ All commands run in PowerShell (Start menu → "PowerShell").
    pip install -r requirements.txt
    ```
 
-7. **Add the model weights.** Download `latent_unet.pt`, `mel_vae.pt` and `latent_range.json` from the
-   [Releases page](https://github.com/leoliu012/noise-to-nocturne/releases) and move them into `models\v6`:
+7. **Add the model weights.** Download the three files attached to the
+   [Releases page](https://github.com/leoliu012/noise-to-nocturne/releases) directly into `models\v6` with
+   the GitHub CLI, and check them:
 
    ```powershell
-   mkdir models\v6
-   Move-Item $HOME\Downloads\latent_unet.pt, $HOME\Downloads\mel_vae.pt, $HOME\Downloads\latent_range.json models\v6\
+   gh release download v6-weights --dir models\v6
+   Get-ChildItem models\v6
    ```
+
+   The folder should contain `latent_unet.pt` (about 296 MB), `mel_vae.pt` (about 53 MB) and
+   `latent_range.json` (about 1 KB). `gh` creates the folder if it does not exist.
+
+   If PowerShell reports that `gh` is not recognised, install the GitHub CLI first:
+
+   ```powershell
+   winget install --id GitHub.cli -e
+   ```
+
+   Then close and reopen PowerShell so that the `gh` command is found, return to the project, activate the
+   environment again and sign in to GitHub (choose GitHub.com and follow the prompts in the browser):
+
+   ```powershell
+   cd noise-to-nocturne
+   .venv\Scripts\Activate.ps1
+   gh auth login
+   ```
+
+   After that, run the two commands above.
 
 8. **Check the installation.** All tests should pass (one optional test is skipped). With an NVIDIA GPU, the
    second command should print `True`.

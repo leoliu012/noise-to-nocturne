@@ -79,7 +79,8 @@ def make_theme() -> gr.themes.Base:
     return theme
 
 
-FORCE_DARK_JS = "() => { document.body.classList.add('dark'); }"
+FORCE_DARK_JS = ("() => { document.body.classList.add('dark'); "
+                 "if (new URLSearchParams(location.search).has('studio')) document.body.classList.add('nn-studio-mode'); }")
 
 CSS = """
 .gradio-container footer {display: none !important;}
@@ -134,7 +135,7 @@ body {background: #0c0c0b;}
 
 /* ---------------------------------------------------------------- Device */
 /* The window is the front panel of one machine: a screen in a bezel, a big button inside a round
-   speaker grille with an LED ring, a fader, two keys, the Recent dial and slide switches. */
+   speaker grille with an LED ring, a fader, two keys, the Recent and Play / Pause dials and slide switches. */
 #nn-device-view {padding: 0 !important; gap: 0 !important;}
 .dv {position: fixed; inset: 0; z-index: 40; overflow: auto; overscroll-behavior: none; background: #0b0a09;
   color: #e9e3d8; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
@@ -334,12 +335,10 @@ body {background: #0c0c0b;}
 .dv-voice-label {display: flex; flex-direction: column; align-items: center; gap: 2px;}
 
 /* the control deck */
-.dv-deck {grid-area: deck; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
-  gap: clamp(18px, 2.4vw, 40px);}
-.dv-changebox {display: grid; grid-template-columns: minmax(150px, 1fr) minmax(170px, 236px); column-gap: clamp(14px, 1.6vw, 24px);
-  row-gap: 8px; align-items: center; min-width: 0;}
-.dv-changebox > .dv-silk {grid-column: 1 / -1;}
-.dv-fader {--v: 50%; position: relative; height: 70px; min-width: 0;}
+.dv-deck {grid-area: deck; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center;
+  gap: clamp(16px, 2vw, 34px);}
+.dv-changebox {display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 6px; align-items: center; min-width: 0;}
+.dv-fader {--v: 50%; position: relative; height: 68px; min-width: 0;}
 .dv-slot {position: absolute; left: 13px; right: 13px; top: 18px; height: 8px; border-radius: 4px; overflow: hidden;
   background: #0b0a09; box-shadow: inset 0 2px 3px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.07);}
 .dv-slot-glow {position: absolute; left: 0; top: 2px; bottom: 2px; width: var(--v); border-radius: 3px;
@@ -369,8 +368,8 @@ body {background: #0c0c0b;}
     inset 0 -2px 0 rgba(0,0,0,.2);}
 .dv .dv-range:focus-visible::-webkit-slider-thumb {outline: 2px solid var(--amber); outline-offset: 3px;}
 .dv .dv-range:focus-visible::-moz-range-thumb {outline: 2px solid var(--amber); outline-offset: 3px;}
-.dv-lcd {position: relative; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 4px;
-  min-width: 0; padding: 9px 13px; border-radius: 8px; overflow: hidden;
+.dv-lcd {position: relative; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  min-width: 0; margin: 0 5px 5px; padding: 7px 12px; border-radius: 8px; overflow: hidden;
   background: radial-gradient(ellipse at 50% 30%, #0e0f10, #060707);
   box-shadow: inset 0 0 0 1px #000, inset 0 2px 8px rgba(0,0,0,.9), 0 0 0 4px #171614, 0 0 0 5px rgba(0,0,0,.5),
     0 1px 0 5px rgba(255,255,255,.06);}
@@ -379,9 +378,9 @@ body {background: #0c0c0b;}
     repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 3px);}
 .dv-lcd-row {display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-family: var(--mono);
   color: var(--amber); text-shadow: 0 0 8px rgba(255,170,60,.45);}
-.dv-lcd-row b {font-size: 20px; font-weight: 600; letter-spacing: .04em;}
+.dv-lcd-row b {font-size: 18px; font-weight: 600; letter-spacing: .04em;}
 .dv-lcd-row span {font-size: 11px; letter-spacing: .04em; white-space: nowrap;}
-.dv-words {min-height: 2.7em; font-size: 11.5px; line-height: 1.35; color: #c9a46a; text-shadow: 0 0 6px rgba(255,170,60,.2);}
+.dv-words {min-height: 2.7em; font-size: 11px; line-height: 1.35; color: #c9a46a; text-shadow: 0 0 6px rgba(255,170,60,.2);}
 
 /* the Recent dial */
 .dv-knobwrap {display: flex; flex-direction: column; align-items: center; gap: 4px;}
@@ -416,6 +415,19 @@ body {background: #0c0c0b;}
 .dv-dial.empty .dv-knob {cursor: default;}
 .dv-dial-ends {display: flex; justify-content: space-between; width: 112px; margin-top: -18px;}
 
+/* the Play / Pause dial: push to play or pause, turn to move through the piece */
+.dv-arc {position: absolute; inset: 0; pointer-events: none;}
+.dv-arc i {position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%;
+  background: #15130f; box-shadow: inset 0 1px 1px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.05);
+  transform: rotate(var(--a)) translateY(-58px); transition: background .15s, box-shadow .15s;}
+.dv-arc i[data-l="1"] {background: #e09a3a; box-shadow: 0 0 4px rgba(255,170,60,.7);}
+.dv-arc i[data-l="2"] {background: #fff1d2; box-shadow: 0 0 6px #ffae33, 0 0 12px rgba(255,174,51,.6);}
+.dv-seek .dv-knob-cap {background: radial-gradient(circle at 50% 50%, #d9d6d0 0%, #a9a59d 62%, #7d7a73 100%);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.55), inset 0 -3px 6px rgba(0,0,0,.35), 0 0 0 1px rgba(0,0,0,.45);}
+.dv-seek .dv-knob-cap::before {background: radial-gradient(circle, #ebe9e4 0%, #c3bfb7 100%);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.3), 0 1px 0 rgba(255,255,255,.45);}
+.dv-seek .dv-knob-mark {background: #1d1c1a; box-shadow: 0 1px 0 rgba(255,255,255,.45);}
+
 /* bottom strip */
 .dv-bottom {grid-area: bottom; display: flex; align-items: flex-end; justify-content: space-between; gap: 18px;
   flex-wrap: wrap; padding-top: clamp(12px, 1.8vh, 18px); border-top: 1px solid rgba(0,0,0,.5);
@@ -439,23 +451,21 @@ body {background: #0c0c0b;}
 .dv-sw-body:has(input:not(:checked)) .dv-sw-pos:first-child,
 .dv-sw-body:has(input:checked) .dv-sw-pos:last-child {color: #ece5d7;}
 .dv-sampkeys {display: flex; gap: 8px;}
+.dv-bottom .dv-plate {margin-left: auto; max-width: 48%;}
 
-/* narrower windows: the dial and keys keep their size, the fader's display drops under it */
-@media (max-width: 1180px) {
-  .dv-changebox {grid-template-columns: minmax(0, 1fr);}
-}
 /* phones and tall windows: one column */
 @media (max-width: 820px) {
   .dv-panel {grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto auto;
     grid-template-areas: "top" "display" "voice" "deck" "bottom"; gap: 20px; padding: 36px 22px 30px;}
   .dv-display {height: clamp(220px, 34vh, 320px);}
   .dv-grille {--g: min(68vw, 260px);}
-  .dv-deck {grid-template-columns: auto auto; grid-template-areas: "change change" "keys knob";
+  .dv-deck {grid-template-columns: auto auto; grid-template-areas: "change change" "keys keys" "recent seek";
     justify-content: space-around; row-gap: 22px;}
   .dv-changebox {grid-area: change;}
-  .dv-keys {grid-area: keys;}
-  .dv-knobwrap {grid-area: knob;}
-  .dv-mic, .dv-plate {display: none;}
+  .dv-keys {grid-area: keys; justify-self: center;}
+  .dv-recentwrap {grid-area: recent;}
+  .dv-seekwrap {grid-area: seek;}
+  .dv-mic {display: none;}
   .dv-top {grid-template-columns: minmax(0, 1fr) auto;}
   .dv-mark {font-size: 19px;}
   .dv-screw.tl, .dv-screw.tr {top: 14px;}
@@ -464,6 +474,6 @@ body {background: #0c0c0b;}
   .dv-screw.tr, .dv-screw.br {right: 14px;}
   .dv-bottom {flex-direction: column; align-items: stretch;}
   .dv-switches {justify-content: space-between; gap: 16px;}
-  .dv-studio {align-self: center;}
+  .dv-bottom .dv-plate {margin-left: 0; max-width: 100%; align-self: center;}
 }
 """
