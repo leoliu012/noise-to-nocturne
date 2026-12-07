@@ -188,12 +188,23 @@ plays the result on the computer's default audio output. An LED ring around the 
 level, the generation progress and the playback position, and a light next to the microphone is on
 whenever it listens. The screen shows the live level, the model's sketch while it generates, and the
 spectrogram of the piece. A fader sets how much the model may change the take (the strength 1 − ᾱ_t₀; its
-own small display shows t₀), PLAY plays or pauses the piece on the screen, and SOMETHING NEW generates from
-scratch. The last ten pieces are kept across restarts: turning the RECENT knob (drag, scroll or arrow keys)
-slides through them on the screen, and pushing it plays the one shown. The PLAY / PAUSE knob follows the
-piece as it plays, with a ring of lights for the position: push it to play or pause, turn it to move
-through the piece. Slide switches choose the sampler and hands-free mode (the machine keeps listening for
-the next take).
+own small display shows t₀), PLAY plays or pauses the piece on the screen, REGENERATE makes the same
+recording again with the fader's current setting and a new seed, and SOMETHING NEW generates from scratch.
+REGENERATE appears whenever the piece on the screen was made from a recording; its light blinks when the
+fader is set differently from that piece. The last ten pieces, with their recordings, are kept across
+restarts: turning the RECENT knob (drag, scroll or arrow keys) slides through them on the screen, and
+pushing it plays the one shown. The PLAY / PAUSE knob follows the piece as it plays, with a ring of lights
+for the position: push it to play or pause, turn it to move through the piece. Slide switches choose the
+sampler and hands-free mode (the machine keeps listening for the next take).
+
+With the Clipped sampler, a third of the pieces generated from scratch come out nearly silent: an empty
+spectrogram or a few scattered notes (21 of 64 test runs; less than 8% of the spectrogram above −60 dB). The
+model's preview shows this early: how full the preview is at 17% of the run predicts how full the result
+will be (correlation 0.998). The device therefore checks the first preview after 15% of the run and, when
+it is that empty, says so and starts again with a new seed, at most twice. On the 64 test runs the check
+caught all 21 nearly silent pieces and stopped none of the others; it adds about 7% to the average wait,
+and about 3.5% of pieces stay nearly silent after two retries. The Studio never retries, so experiments
+see every result.
 
 **Studio view.** The view for experiments, opened by adding `?studio` to the address
 (for example `http://127.0.0.1:7860/?studio`):

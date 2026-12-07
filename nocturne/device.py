@@ -8,6 +8,9 @@ computer's default audio output, which is what lets the panel pause and seek.
 The last HISTORY pieces stay on the device ("Recent"), and are read back from sessions/ when the app
 starts, so they survive a restart.
 
+Each kept piece also keeps the take it was made from, so REGENERATE can run the same recording again
+with the slider's current setting (device_start with "again": the piece's id).
+
 The page talks to DeviceBackend through Gradio server functions: device_start, device_poll (about four
 times a second while the model works), device_stop, device_history and device_audio.
 """
@@ -43,6 +46,32 @@ CHANGE_WORDS = [
 ]
 SCRATCH_WORDS = "Ignores your recording and makes something new from scratch."
 QUIET = "I didn't catch anything. Try again a little louder or closer."
+GONE = "That recording is no longer on the device."
+
+# SOMETHING NEW with the Clipped sampler often comes out nearly silent: an empty spectrogram or a few scattered
+# notes (21 of 64 measured runs, 33%; nearly silent = less than 8% of the final spectrogram above -60 dB, with
+# the pieces near that line checked by eye). How full the model's preview is predicts how full the result will be (correlation
+# 0.998 at 17% of the run), so the device checks the first preview after 15% of the run and, when it looks
+# empty, starts again with a new seed, at most RETRIES times; the last try always runs to the end. On those 64
+# runs the check caught all 21 and stopped none of the other 43 (previews of empty results reached 0.075, of
+# the others 0.089 and up). It costs about 7% of one run on average, and about 3.5% of pieces stay nearly silent
+# after two retries. Original gives silence or noise from scratch every time, so it is not retried; the Studio
+# never retries, so experiments see every result.
+RETRY_SAMPLERS = ("x0_clipped",)
+RETRIES = 2
+EMPTY_CHECK_AT = 0.15     # the first preview after this share of the run is checked
+LOUD = -0.5               # -60 dB on the model's mel scale (-1 = -80 dB, 1 = 0 dB)
+EMPTY_BELOW = 0.08        # a preview with less than this share of pixels louder than LOUD counts as empty
+
+
+def looks_empty(mel) -> bool:
+    """True for a preview that is nearly silent: hardly any of it louder than -60 dB."""
+    x = np.asarray(mel, dtype=np.float32)
+    return x.size > 0 and float((x > LOUD).mean()) < EMPTY_BELOW
+
+
+class _Empty(Exception):
+    """Raised from the progress callback to stop a run whose preview looks empty."""
 
 
 def picture_url(mel, quality: int = 86) -> str | None:
@@ -73,6 +102,8 @@ class _Job:
         self.fraction = 0.0
         self.preview = None           # latest preview mel from the model
         self.preview_n = 0
+        self.attempt = 1              # 2 and 3: SOMETHING NEW started again after a nearly silent start
+        self.tries = 1                # the most attempts this job may make
         self.result: dict | None = None
         self.error: str | None = None
         self.created = time.time()
@@ -84,7 +115,7 @@ class DeviceBackend:
         self.lock = lock or threading.Lock()
         self.jobs: dict[str, _Job] = {}
         self.history_size = history_size
-        self.history: list[dict] = []          # newest first: {"public": {...}, "audio": y, "sr": sr}
+        self.history: list[dict] = []          # newest first: {"public": {...}, "audio": y, "sr": sr, "take": y or None}
         self._history_lock = threading.Lock()
         self._load_saved()
 
@@ -126,6 +157,11 @@ class DeviceBackend:
             if y_in is None:
                 return {"error": "quiet", "message": QUIET}
             take = (model.sample_rate, y_in)
+        elif data.get("again"):                                  # REGENERATE: the take of a kept piece
+            entry = self._find({"id": data["again"]})
+            if entry is None or entry["take"] is None:
+                return {"error": "gone", "message": GONE}
+            take = (model.sample_rate, entry["take"])
         try:
             strength = float(np.clip(float(data.get("strength", DEFAULT_STRENGTH)), 0.0, 1.0)) if take else 1.0
         except (TypeError, ValueError):
@@ -146,7 +182,8 @@ class DeviceBackend:
         job = self.jobs.get(job_id)
         if job is None:
             return {"job": job_id, "state": "error", "error": "That request is gone. Please try again."}
-        out = {"job": job.id, "state": job.state, "fraction": round(job.fraction, 3)}
+        out = {"job": job.id, "state": job.state, "fraction": round(job.fraction, 3), "attempt": job.attempt,
+               "tries": job.tries}
         try:
             seen = int(data.get("seen") or 0)
         except (TypeError, ValueError):
@@ -182,7 +219,7 @@ class DeviceBackend:
             return next((e for e in self.history if e["public"]["id"] == piece_id), None)
 
     def _keep(self, y: np.ndarray, sr: int, mel, *, seed, seconds, match, scratch, strength, t0, sampler,
-              note, when) -> dict:
+              note, when, take=None, tries=1) -> dict:
         if t0 is None and not scratch and strength is not None:
             t0 = self.studio.describe_strength(strength).get("t0")
         public = {
@@ -198,17 +235,21 @@ class DeviceBackend:
             "sampler": sampler,
             "note": note,
             "when": when,
+            "take": take is not None,          # REGENERATE can make it again
+            "tries": tries,
         }
         with self._history_lock:
-            self.history.insert(0, {"public": public, "audio": y, "sr": int(sr)})
+            self.history.insert(0, {"public": public, "audio": y, "sr": int(sr), "take": take})
             del self.history[self.history_size:]
         return public
 
     def _keep_generation(self, gen: Generation) -> dict:
-        return self._keep(gen.output_audio, gen.sample_rate, gen.output_mel, seed=gen.seed, seconds=gen.seconds,
+        seconds = gen.info.get("device_seconds", gen.seconds)        # what people waited, retries included
+        return self._keep(gen.output_audio, gen.sample_rate, gen.output_mel, seed=gen.seed, seconds=seconds,
                           match=gen.faithfulness, scratch=gen.from_scratch, strength=gen.strength,
                           t0=gen.info.get("t0"), sampler=gen.info.get("sampler") or gen.sampler,
-                          note=gen.info.get("note"), when=time.time())
+                          note=gen.info.get("note"), when=time.time(), take=gen.input_audio,
+                          tries=int(gen.info.get("device_tries", 1)))
 
     def _load_saved(self):
         """Read the newest device results back from sessions/ (Studio.log saved them there)."""
@@ -225,16 +266,18 @@ class DeviceBackend:
             try:
                 meta = json.loads((path / "meta.json").read_text(encoding="utf-8")) if (path / "meta.json").exists() else {}
                 y = audio.load_audio(path / "output.wav", model.sample_rate)
-                found.append((path, meta, y, self.studio.picture(y, model)))
+                take = audio.load_audio(path / "input.wav", model.sample_rate) if (path / "input.wav").exists() else None
+                found.append((path, meta, y, self.studio.picture(y, model), take))
             except Exception as exc:  # a damaged folder should not stop the app
                 print(f"[device] skipped {path.name}: {exc}")
-        for path, meta, y, mel in reversed(found):                  # oldest first, so the newest ends up first
+        for path, meta, y, mel, take in reversed(found):                  # oldest first, so the newest ends up first
             info = meta.get("info") or {}
             self._keep(y, model.sample_rate, mel, seed=meta.get("seed"), seconds=meta.get("seconds"),
                        match=meta.get("faithfulness"), scratch=meta.get("from_scratch", True),
                        strength=meta.get("strength"), t0=info.get("t0"),
                        sampler=info.get("sampler") or meta.get("sampler"), note=info.get("note"),
-                       when=(path / "output.wav").stat().st_mtime)
+                       when=(path / "output.wav").stat().st_mtime, take=take,
+                       tries=int(info.get("device_tries", 1)))
 
     # -- the work -------------------------------------------------------------------------
 
@@ -243,20 +286,41 @@ class DeviceBackend:
         for old in sorted(self.jobs.values(), key=lambda j: j.created)[:-8]:
             self.jobs.pop(old.id, None)
 
+    def _retries_empty(self, request: Request) -> bool:
+        scratch = request.audio is None or request.strength >= 1
+        return scratch and self.studio.sampler_choice(self.studio.model, request.sampler) in RETRY_SAMPLERS
+
     def _run(self, job: _Job, request: Request):
+        check = {"due": False}
+
         def progress(fraction: float, message: str = "", preview=None):
             if job.cancel.is_set():
                 raise Cancelled()
             job.fraction = max(job.fraction, min(float(fraction), 1.0))
             if preview is not None:
                 job.preview, job.preview_n = preview, job.preview_n + 1
+                if check["due"] and fraction >= EMPTY_CHECK_AT:
+                    check["due"] = False
+                    if looks_empty(preview):
+                        raise _Empty()
 
         try:
+            job.tries = 1 + RETRIES if self._retries_empty(request) else 1
             with self.lock:
                 if job.cancel.is_set():
                     raise Cancelled()
                 job.state = "working"
-                gen = self.studio.generate(request, progress)
+                started = time.time()
+                while True:
+                    check["due"] = job.attempt < job.tries          # the last try runs to the end
+                    try:
+                        gen = self.studio.generate(request, progress)       # a new random seed each time
+                        break
+                    except _Empty:
+                        job.attempt += 1
+                        job.fraction, job.preview = 0.0, None
+            if job.tries > 1:
+                gen.info.update(device_tries=job.attempt, device_seconds=round(time.time() - started, 1))
             self.studio.log(gen, tag="device")
             public = self._keep_generation(gen)
             job.result = {**public, "audio": wav_url(gen.output_audio, gen.sample_rate)}
@@ -347,6 +411,12 @@ DEVICE_HTML = """
         <button class="dv-key dv-big-key dv-playkey" type="button" aria-label="Play"></button>
         <span class="dv-silk">Play</span>
       </div>
+      <div class="dv-keywrap dv-regenwrap">
+        <span class="dv-led dv-regen-led"></span>
+        <button class="dv-key dv-big-key dv-regen" type="button" aria-label="Regenerate"
+                title="Make your take again with the slider's setting"></button>
+        <span class="dv-silk">Regenerate</span>
+      </div>
       <div class="dv-keywrap">
         <span class="dv-led dv-new-led"></span>
         <button class="dv-key dv-big-key dv-new" type="button" aria-label="Something new"></button>
@@ -403,6 +473,7 @@ DEVICE_JS = r"""
   const reel = $('.dv-reel'), head = $('.dv-head'), emptyEl = $('.dv-empty');
   const canvas = $('.dv-live canvas'), sketch = $('.dv-live img'), tag = $('.dv-tag');
   const playKey = $('.dv-playkey'), playLed = $('.dv-play-led'), newBtn = $('.dv-new'), newLed = $('.dv-new-led');
+  const regenBtn = $('.dv-regen'), regenLed = $('.dv-regen-led'), regenWrap = $('.dv-regenwrap');
   const fader = $('.dv-fader'), range = $('.dv-range'), rangeVal = $('.dv-range-val'), tEl = $('.dv-t');
   const wordsEl = $('.dv-words'), knob = $('.dv-knob'), dial = $('.dv-dial'), dotsEl = $('.dv-dots');
   const hands = $('.dv-hands'), fullBtn = $('.dv-full'), micLed = $('.dv-mic-led');
@@ -420,12 +491,15 @@ DEVICE_JS = r"""
     cancel: svg('<path d="M4.3 3.1 8 6.8l3.7-3.7 1.2 1.2L9.2 8l3.7 3.7-1.2 1.2L8 9.2l-3.7 3.7-1.2-1.2L6.8 8 3.1 4.3z"></path>'),
     play: svg('<path d="M4.6 2.5v11l8.6-5.5z"></path>'),
     pause: svg('<rect x="3.6" y="2.8" width="3" height="10.4" rx="1"></rect><rect x="9.4" y="2.8" width="3" height="10.4" rx="1"></rect>'),
+    regen: svg('<path d="M12.34 4.96A5.3 5.3 0 1 0 12.98 9.81" fill="none" stroke="currentColor" stroke-width="1.9" ' +
+               'stroke-linecap="round"></path><path d="M13.72 6.93L13.62 2.96L10.02 5.48z"></path>'),
     spark: svg('<path d="M8 1.5c.4 3 1.6 5.2 6.5 6.5-4.9 1.3-6.1 3.5-6.5 6.5-.4-3-1.6-5.2-6.5-6.5C6.4 6.7 7.6 4.5 8 1.5z"></path>'),
   };
   const ORB_LABEL = {idle: 'Listen', waiting: 'Start recording now', listening: 'Stop recording',
                      thinking: 'Cancel', playing: 'Stop playing'};
 
-  let state = 'idle', job = null, seen = 0, thinkingWords = '', frac = 0, scratchJob = false, waitingStudio = false;
+  let state = 'idle', job = null, seen = 0, thinkingWords = '', frac = 0, scratchJob = false, regenJob = false, waitingStudio = false;
+  let attempt = 1, tries = 1;                 // SOMETHING NEW starts over when its start is nearly silent
   let items = [], sel = 0, playing = null, invite = false;        // kept pieces (newest first), the one sounding
   let deck = {id: null, audio: null}, scrub = null, cue = null;    // the audio element for the piece on screen
   const samplers = cfg.samplers || [];
@@ -462,6 +536,7 @@ DEVICE_JS = r"""
     ticks.appendChild(t);
   }
   newBtn.innerHTML = ICON.spark;
+  regenBtn.innerHTML = ICON.regen;
   $('.dv-hint').textContent = TOUCH ? 'tap to start' : 'or press space';
   range.value = String(cfg.strength);
   if (!cfg.guided) root.querySelectorAll('.dv-change').forEach((el) => { el.style.display = 'none'; });
@@ -552,6 +627,7 @@ DEVICE_JS = r"""
     if (p.seed !== null && p.seed !== undefined) parts.push('seed ' + p.seed);
     if (p.match !== null && p.match !== undefined) parts.push('note match ' + Number(p.match).toFixed(2));
     if (p.sampler && samplers.length > 1) parts.push(String(p.sampler).toLowerCase() + ' sampler');
+    if (p.tries > 1) parts.push((['', '', '2nd', '3rd'][p.tries] || p.tries + 'th') + ' try');
     if (p.seconds !== null && p.seconds !== undefined) parts.push('made in ' + Number(p.seconds).toFixed(1) + ' s');
     return parts;
   }
@@ -570,6 +646,7 @@ DEVICE_JS = r"""
     else if (state === 'listening') { l = '● Recording'; r = rec ? fmt(Math.floor(rec.len)) : '0:00'; }
     else if (state === 'thinking') {
       l = waitingStudio ? 'Waiting for the Studio' : scratchJob ? 'Writing' : 'Composing';
+      if (attempt > 1) l += ' · try ' + attempt + ' of ' + tries;
       r = Math.round(100 * frac) + '%';
     } else if (state === 'playing' && playing) {
       l = '▶ Playing' + (pos ? ' · ' + (sel + 1) + ' / ' + items.length : '');
@@ -586,8 +663,20 @@ DEVICE_JS = r"""
     playLed.classList.toggle('on', on);
     playLed.classList.toggle('ready', !on && can);
     playLed.classList.toggle('pulse', !on && can && invite);
-    newLed.classList.toggle('on', state === 'thinking' && scratchJob);
-    newBtn.classList.toggle('down', state === 'thinking' && scratchJob);
+    newLed.classList.toggle('on', state === 'thinking' && scratchJob && !regenJob);
+    newBtn.classList.toggle('down', state === 'thinking' && scratchJob && !regenJob);
+    // REGENERATE shows while the piece on screen has a take; its light pulses when the slider is set
+    // differently from how that piece was made.
+    const regenOn = state === 'thinking' && regenJob, take = !!(p && p.take);
+    regenWrap.classList.toggle('show', take || regenOn);
+    regenBtn.classList.toggle('down', regenOn);
+    regenLed.classList.toggle('on', regenOn);
+    regenLed.classList.toggle('ready', !regenOn && take && !busy());
+    regenLed.classList.toggle('pulse', !regenOn && take && !busy() && settingDiffers(p));
+  }
+  function settingDiffers(p) {
+    const v = Number(range.value);
+    return p.scratch ? v < 1 : p.strength === null || p.strength === undefined || Math.abs(v - p.strength) > 0.005;
   }
   function renderFacts() {
     const p = cur();
@@ -882,22 +971,25 @@ DEVICE_JS = r"""
   }
 
   // ---- composing -------------------------------------------------------------------------
-  async function compose(pcm, rate) {
+  async function compose(pcm, rate, again) {           // again: id of a kept piece whose take to use
     stopPlayback();
     invite = false;
-    scratchJob = !pcm || Number(range.value) >= 1;
-    thinkingWords = scratchJob ? 'Writing something new…' : 'Turning that into piano…';
-    frac = 0; waitingStudio = false;
+    regenJob = !!again;
+    const take = !!pcm || regenJob;
+    scratchJob = !take || Number(range.value) >= 1;
+    thinkingWords = scratchJob ? 'Writing something new…' : regenJob ? 'Making your take again…' : 'Turning that into piano…';
+    frac = 0; waitingStudio = false; attempt = 1; tries = 1;
     hideSketch(); clearCanvas();
     setState('thinking', thinkingWords);
     let r;
     try {
-      r = await server.device_start({pcm: pcm || null, rate: rate || 0, strength: pcm ? Number(range.value) : 1,
-                                     sampler});
+      r = await server.device_start({pcm: pcm || null, rate: rate || 0, again: again || null,
+                                     strength: take ? Number(range.value) : 1, sampler});
     } catch (e) { return failed(e); }
     if (!r || r.error) return (r && r.error === 'quiet') ? quietTake() : failed(r && r.message);
     job = r.job; seen = 0;
     if (r.picture) showSketch(r.picture, 'your take');
+    renderKeys();
     if (r.waiting) { waitingStudio = true; say('Waiting for the Studio to finish…'); }
     updateStatus();
     poll(job);
@@ -908,6 +1000,12 @@ DEVICE_JS = r"""
     try { r = await server.device_poll({job: id, seen}); } catch (e) { if (id === job) failed(e); return; }
     if (id !== job) return;
     if (r.state === 'waiting' || r.state === 'working') {
+      if (r.attempt && r.attempt !== attempt) {        // the start looked nearly silent: the device began again
+        attempt = r.attempt; tries = r.tries || attempt; frac = 0;
+        hideSketch(); clearCanvas();
+        thinkingWords = 'That one was coming out almost silent, so I’m starting again.';
+        say(thinkingWords);
+      }
       frac = Math.max(frac, r.fraction || 0);
       const wasWaiting = waitingStudio;
       waitingStudio = r.state === 'waiting';
@@ -1017,7 +1115,8 @@ DEVICE_JS = r"""
     invite = !!was;
     if (state !== 'playing') { refresh(); return; }
     if (hands.checked) startWaiting('Your turn. Or press PLAY to hear it again.');
-    else setState('idle', 'Press PLAY to hear it again, or play me something else.');
+    else setState('idle', was && was.take ? 'Press PLAY to hear it again, or REGENERATE for another version.'
+                                          : 'Press PLAY to hear it again, or play me something else.');
   }
   function stopPlayback() {                              // stop and go back to the start
     if (deck.audio) { deck.audio.pause(); try { deck.audio.currentTime = 0; } catch (e) {} }
@@ -1061,7 +1160,13 @@ DEVICE_JS = r"""
     if (rec) pauseListening();
     compose(null);
   });
-  range.addEventListener('input', showStrength);
+  regenBtn.addEventListener('click', () => {
+    const p = cur();
+    if (busy() || !p || !p.take) return;
+    if (rec) pauseListening();
+    compose(null, 0, p.id);
+  });
+  range.addEventListener('input', () => { showStrength(); renderKeys(); });
   hands.addEventListener('change', () => {
     if (hands.checked) { if (state === 'idle') startWaiting(); }
     else if (state === 'waiting') { pauseListening(); setState('idle', IDLE_WORDS); }

@@ -212,7 +212,13 @@ body {background: #0c0c0b;}
 .dv .dv-big-key {width: 72px; height: 62px;}
 .dv .dv-playkey.down, .dv .dv-new.down {color: #ffe3ad;}
 .dv .dv-playkey.down svg, .dv .dv-new.down svg {filter: drop-shadow(0 0 5px rgba(255,190,90,.85));}
-.dv-keys {display: flex; gap: clamp(14px, 1.6vw, 22px); align-items: flex-start;}
+.dv-keys {--kg: clamp(14px, 1.6vw, 22px); display: flex; align-items: flex-start;}
+.dv-keywrap + .dv-keywrap {margin-left: var(--kg);}
+/* REGENERATE slides in when the piece on screen has a take; the padding leaves room for the key's shadow */
+.dv-keys .dv-regenwrap {overflow: hidden; max-width: 150px; padding: 0 12px 16px;
+  margin: 0 -12px -16px calc(var(--kg) - 12px); opacity: 1; visibility: visible;
+  transition: max-width .35s ease, padding .35s ease, margin .35s ease, opacity .25s ease, visibility .35s;}
+.dv-keys .dv-regenwrap:not(.show) {max-width: 0; padding: 0; margin: 0; opacity: 0; visibility: hidden;}
 .dv-keywrap {display: flex; flex-direction: column; align-items: center; gap: 10px;}
 .dv-keywrap .dv-silk {text-align: center; margin-top: 4px;}
 .dv-led {width: 7px; height: 7px; border-radius: 50%; background: #1d1a17;
@@ -369,7 +375,8 @@ body {background: #0c0c0b;}
 .dv-lcd::after {content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(160deg, rgba(255,255,255,.07), transparent 40%),
     repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 3px);}
-.dv-lcd-row {display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-family: var(--mono);
+.dv-lcd-row {display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px;
+  font-family: var(--mono);
   color: var(--amber); text-shadow: 0 0 8px rgba(255,170,60,.45);}
 .dv-lcd-row b {font-size: 18px; font-weight: 600; letter-spacing: .04em;}
 .dv-lcd-row span {font-size: 11px; letter-spacing: .04em; white-space: nowrap;}
@@ -445,6 +452,21 @@ body {background: #0c0c0b;}
 .dv-sw-body:has(input:checked) .dv-sw-pos:last-child {color: #ece5d7;}
 .dv-sampkeys {display: flex; gap: 8px;}
 
+/* narrower windows: the voice column and the gaps give a little room to the fader */
+@media (max-width: 1400px) {
+  .dv-panel {--voice: clamp(290px, 26vw, 440px);}
+  .dv-deck {gap: clamp(12px, 1.4vw, 34px);}
+}
+/* narrower still: the fader and its display get a row of their own above the keys and the dials */
+@media (max-width: 1240px) {
+  .dv-deck {grid-template-columns: auto auto auto; grid-template-areas: "change change change" "keys recent seek";
+    justify-content: space-between; row-gap: 12px;}
+  .dv-changebox {grid-area: change; grid-template-columns: minmax(0, 1fr) minmax(190px, 250px); column-gap: 20px;}
+  .dv-changebox > .dv-silk {grid-column: 1 / -1;}
+  .dv-keys {grid-area: keys;}
+  .dv-recentwrap {grid-area: recent;}
+  .dv-seekwrap {grid-area: seek;}
+}
 /* phones and tall windows: one column */
 @media (max-width: 820px) {
   .dv-panel {grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto auto;
@@ -453,7 +475,7 @@ body {background: #0c0c0b;}
   .dv-grille {--g: min(68vw, 260px);}
   .dv-deck {grid-template-columns: auto auto; grid-template-areas: "change change" "keys keys" "recent seek";
     justify-content: space-around; row-gap: 22px;}
-  .dv-changebox {grid-area: change;}
+  .dv-changebox {grid-area: change; grid-template-columns: minmax(0, 1fr);}
   .dv-keys {grid-area: keys; justify-self: center;}
   .dv-recentwrap {grid-area: recent;}
   .dv-seekwrap {grid-area: seek;}

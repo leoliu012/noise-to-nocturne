@@ -3,13 +3,14 @@
 The browser plays every piece itself, on the computer's default audio output, so each result carries its WAV."""
 
 import base64
+import json
 import threading
 import time
 
 import numpy as np
 from conftest import FakeModel, FakeSamplerModel
 
-from nocturne.device import CHANGE_WORDS, SCRATCH_WORDS, DeviceBackend
+from nocturne.device import CHANGE_WORDS, RETRIES, SCRATCH_WORDS, DeviceBackend, looks_empty
 from nocturne.engine import Studio
 
 
@@ -125,3 +126,81 @@ def test_the_last_pieces_are_kept_and_come_back_after_a_restart(tmp_path):
     assert all(p["picture"] and not p["scratch"] and abs(p["duration"] - 1.5) < 0.05 for p in back)
     assert all(abs(p["when"] - time.time()) < 60 for p in back)
     assert again.audio_of({"id": back[0]["id"]})["audio"].startswith("data:audio/wav;base64,")
+
+
+def test_regenerate_runs_the_same_take_with_the_new_setting(tmp_path):
+    model = FakeModel(steps=1)
+    backend = DeviceBackend(Studio(model, sessions_dir=tmp_path))
+    first = wait(backend, backend.start({"pcm": pcm(tone()), "rate": 48000, "strength": 0.3})["job"])["result"]
+    assert first["take"]
+    r = backend.start({"again": first["id"], "strength": 0.7})
+    assert r["picture"].startswith("data:image/jpeg;base64,")     # the take on the screen while it works
+    second = wait(backend, r["job"])["result"]
+    assert second["take"] and second["id"] != first["id"] and second["strength"] == 0.7 and second["t0"] == 700
+    np.testing.assert_array_equal(model.calls[-1]["recording"], model.calls[-2]["recording"])
+    assert model.calls[-1]["strength"] == 0.7
+    assert [p["id"] for p in backend.recent({})] == [second["id"], first["id"]]
+
+    # The take comes back from input.wav after a restart (16-bit, so to within rounding).
+    again = DeviceBackend(Studio(model, sessions_dir=tmp_path))
+    kept = again.recent({})[0]
+    assert kept["take"] and kept["strength"] == 0.7
+    assert wait(again, again.start({"again": kept["id"], "strength": 0.5})["job"])["state"] == "done"
+    np.testing.assert_allclose(model.calls[-1]["recording"], model.calls[-2]["recording"], atol=1e-4)
+
+    # Something new has no take to make again.
+    new = wait(backend, backend.start({"pcm": None})["job"])["result"]
+    assert not new["take"]
+    assert backend.start({"again": new["id"], "strength": 0.5})["error"] == "gone"
+    assert backend.start({"again": "nope", "strength": 0.5})["error"] == "gone"
+
+
+class EmptyStartModel(FakeSamplerModel):
+    """Offers the team model's two samplers; the previews of its first `empty` runs are silent."""
+
+    samplers = {"notebook": "Original", "x0_clipped": "Clipped"}
+
+    def __init__(self, empty):
+        super().__init__(steps=10)              # previews at 20, 40, ... 100 %
+        self.empty = empty
+
+    def generate(self, recording, strength, seed, progress=None, sampler="notebook"):
+        silent = len(self.calls) < self.empty
+
+        def report(fraction, message, preview):
+            if progress:
+                progress(fraction, message, None if preview is None else np.full((8, 16), -1.0) if silent else preview)
+
+        return super().generate(recording, strength, seed, report, sampler)
+
+
+def test_a_nearly_silent_start_is_tried_again_with_a_new_seed(tmp_path):
+    assert looks_empty(np.full((8, 16), -1.0)) and not looks_empty(np.zeros((8, 16)))
+    model = EmptyStartModel(empty=1)
+    backend = DeviceBackend(Studio(model, sessions_dir=tmp_path, sampler="x0_clipped"))
+    r = backend.start({"pcm": None})
+    done = wait(backend, r["job"])
+    assert done["state"] == "done" and done["attempt"] == 2 and done["tries"] == 1 + RETRIES
+    assert len(model.calls) == 2 and done["result"]["tries"] == 2 and done["result"]["seed"] == model.calls[-1]["seed"]
+    meta = json.loads(next(tmp_path.iterdir()).joinpath("meta.json").read_text())
+    assert meta["info"]["device_tries"] == 2 and meta["info"]["device_seconds"] >= 0
+    assert DeviceBackend(Studio(model, sessions_dir=tmp_path)).recent({})[0]["tries"] == 2   # after a restart
+
+
+def test_retries_stop_after_two_and_only_for_something_new_with_clipped():
+    model = EmptyStartModel(empty=99)                       # every start is silent
+    backend = DeviceBackend(Studio(model, sampler="x0_clipped"))
+    done = wait(backend, backend.start({"pcm": None})["job"])
+    assert done["state"] == "done" and len(model.calls) == 1 + RETRIES and done["result"]["tries"] == 3   # the last runs to the end
+
+    model.calls.clear()                                     # Original: silence from scratch anyway, no retries
+    assert wait(backend, backend.start({"pcm": None, "sampler": "notebook"})["job"])["result"]["tries"] == 1
+    assert len(model.calls) == 1
+
+    model.calls.clear()                                     # a take is not checked ...
+    done = wait(backend, backend.start({"pcm": pcm(tone()), "rate": 48000, "strength": 0.5})["job"])
+    assert done["result"]["tries"] == 1 and len(model.calls) == 1
+
+    model.calls.clear()                                     # ... unless the slider is at All new
+    done = wait(backend, backend.start({"pcm": pcm(tone()), "rate": 48000, "strength": 1.0})["job"])
+    assert done["result"]["tries"] == 3 and len(model.calls) == 3
