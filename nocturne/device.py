@@ -389,6 +389,14 @@ DEVICE_HTML = """
       <span class="dv-silk dv-silk-lg">Listen · Stop</span>
       <span class="dv-silk dv-silk-dim dv-hint">or press space</span>
     </div>
+    <div class="dv-switches">
+      <div class="dv-sw dv-samp"></div>
+      <div class="dv-sw">
+        <span class="dv-silk">Hands-free</span>
+        <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-hands"
+          aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
+      </div>
+    </div>
   </section>
 
   <section class="dv-deck">
@@ -444,17 +452,6 @@ DEVICE_HTML = """
       <div class="dv-dial-ends"><span class="dv-silk dv-silk-dim">0:00</span><span class="dv-silk dv-silk-dim dv-seek-end">0:00</span></div>
     </div>
   </section>
-
-  <div class="dv-bottom">
-    <div class="dv-switches">
-      <div class="dv-sw dv-samp"></div>
-      <div class="dv-sw">
-        <span class="dv-silk">Hands-free</span>
-        <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-hands"
-          aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
-      </div>
-    </div>
-  </div>
  </div>
 </div>
 """

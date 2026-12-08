@@ -150,8 +150,8 @@ body {background: #0c0c0b;}
 /* chassis */
 .dv-panel {--voice: clamp(300px, 29vw, 440px); position: relative; box-sizing: border-box; min-height: 100%;
   display: grid; grid-template-columns: minmax(0, 1fr) var(--voice);
-  grid-template-rows: auto minmax(240px, 1fr) auto auto;
-  grid-template-areas: "top top" "display voice" "deck voice" "bottom bottom";
+  grid-template-rows: auto minmax(240px, 1fr) auto;
+  grid-template-areas: "top top" "display voice" "deck voice";
   gap: clamp(14px, 2.1vh, 24px) clamp(20px, 2.6vw, 40px);
   padding: clamp(24px, 3.4vh, 38px) clamp(30px, 3.4vw, 52px) clamp(20px, 3vh, 32px);
   background-color: #23211f;
@@ -428,12 +428,10 @@ body {background: #0c0c0b;}
   box-shadow: inset 0 1px 2px rgba(0,0,0,.3), 0 1px 0 rgba(255,255,255,.45);}
 .dv-seek .dv-knob-mark {background: #1d1c1a; box-shadow: 0 1px 0 rgba(255,255,255,.45);}
 
-/* bottom strip */
-.dv-bottom {grid-area: bottom; display: flex; align-items: flex-end; justify-content: space-between; gap: 18px;
-  flex-wrap: wrap; padding-top: clamp(12px, 1.8vh, 18px); border-top: 1px solid rgba(0,0,0,.5);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.04);}
-.dv-switches {display: flex; gap: clamp(22px, 3.2vw, 52px); flex-wrap: wrap; align-items: flex-end;}
-.dv-sw {display: flex; flex-direction: column; gap: 7px; align-items: flex-start;}
+/* slide switches, under the big button: hands-free, and the sampler when a model offers a choice */
+.dv-switches {display: flex; justify-content: center; gap: 10px 28px; flex-wrap: wrap;
+  margin-top: clamp(0px, 1vh, 8px);}
+.dv-sw {display: flex; align-items: center; gap: 12px;}
 .dv-sw-body {position: relative; display: flex; align-items: center; gap: 9px; cursor: pointer;}
 .dv .dv-sw-body input {position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; opacity: 0;
   pointer-events: none;}
@@ -469,8 +467,8 @@ body {background: #0c0c0b;}
 }
 /* phones and tall windows: one column */
 @media (max-width: 820px) {
-  .dv-panel {grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto auto;
-    grid-template-areas: "top" "display" "voice" "deck" "bottom"; gap: 20px; padding: 36px 22px 30px;}
+  .dv-panel {grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto;
+    grid-template-areas: "top" "display" "voice" "deck"; gap: 20px; padding: 36px 22px 30px;}
   .dv-display {height: clamp(220px, 34vh, 320px);}
   .dv-grille {--g: min(68vw, 260px);}
   .dv-deck {grid-template-columns: auto auto; grid-template-areas: "change change" "keys keys" "recent seek";
@@ -486,7 +484,5 @@ body {background: #0c0c0b;}
   .dv-screw.bl, .dv-screw.br {bottom: 14px;}
   .dv-screw.tl, .dv-screw.bl {left: 14px;}
   .dv-screw.tr, .dv-screw.br {right: 14px;}
-  .dv-bottom {flex-direction: column; align-items: stretch;}
-  .dv-switches {justify-content: space-between; gap: 16px;}
 }
 """

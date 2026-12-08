@@ -194,8 +194,8 @@ REGENERATE appears whenever the piece on the screen was made from a recording; i
 fader is set differently from that piece. The last ten pieces, with their recordings, are kept across
 restarts: turning the RECENT knob (drag, scroll or arrow keys) slides through them on the screen, and
 pushing it plays the one shown. The PLAY / PAUSE knob follows the piece as it plays, with a ring of lights
-for the position: push it to play or pause, turn it to move through the piece. A slide switch turns on
-hands-free mode (the machine keeps listening for the next take).
+for the position: push it to play or pause, turn it to move through the piece. A slide switch under the
+big button turns on hands-free mode (the machine keeps listening for the next take).
 
 With the Clipped sampler, a third of the pieces generated from scratch come out nearly silent: an empty
 spectrogram or a few scattered notes (21 of 64 test runs; less than 8% of the spectrogram above −60 dB). The
