@@ -99,13 +99,14 @@ def test_clipped_sampler_equals_the_notebook_when_nothing_is_clamped(model, monk
 
 
 @needs_weights
-def test_clipped_sampler_is_offered_and_used(model):
-    assert list(model.samplers) == ["notebook", "x0_clipped"] and model.sampler_help
+def test_only_the_clipped_sampler_is_offered(model):
+    assert model.samplers == {"x0_clipped": "Clipped"} and not model.sampler_help      # no switch in the GUI
     lo, hi = model.clip_range
     assert lo.shape == hi.shape == (1, 8, 1, 1) and bool((lo < -2.5).all() and (hi > 2.5).all())
     sr = model.sample_rate
     take = (0.3 * np.sin(2 * np.pi * 440 * np.arange(2 * sr) / sr)).astype(np.float32)
-    out = model.generate(take, 0.01, seed=3, sampler="x0_clipped")
-    assert out.info["sampler"] == model.samplers["x0_clipped"] and np.isfinite(out.audio).all()
+    out = model.generate(take, 0.01, seed=3)
+    assert out.info["sampler"] == "Clipped" and np.isfinite(out.audio).all()
+    assert model.generate(take, 0.01, seed=3, sampler="notebook").info["sampler"] == "Original"   # for comparisons
     with pytest.raises(ValueError, match="unknown sampler"):
         model.generate(take, 0.01, seed=3, sampler="ddim")

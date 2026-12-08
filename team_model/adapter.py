@@ -12,12 +12,13 @@ This file implements the pipeline around them:
 From scratch (no recording, or strength 1) it starts from pure noise at t = 1000, as the
 notebook's Function 1 does.
 
-Two samplers (a switch in the GUI, --sampler on the command line):
-  notebook    the notebook's reverse_process, unchanged
-  x0_clipped  the same update written through x0, with the predicted clean latent clamped to the
-              range of real latents each step (clip_denoised in the DDPM and Improved DDPM code).
-              Identical to "notebook" whenever nothing is clamped. Needed for generation from
-              scratch, which otherwise ends in silence or noise (see team_model/README.md).
+The application samples with x0_clipped: the notebook's update written through x0, with the
+predicted clean latent clamped to the range of real latents each step (clip_denoised in the DDPM
+and Improved DDPM code). It is identical to the notebook's reverse_process whenever nothing is
+clamped, and it is needed for generation from scratch, which otherwise ends in silence or noise
+(see team_model/README.md). The notebook's reverse_process stays available to code as
+generate(..., sampler="notebook"), for comparisons; the GUI offers no switch. Without the range of
+real latents, the model falls back to the notebook's sampler and warns.
 
     python -m nocturne gui --model team_model:load --checkpoint models/v6
 """
@@ -40,13 +41,10 @@ from . import v6_notebook as nb
 
 DEFAULT_DIR = Path(os.environ.get("NOCTURNE_V6_DIR", Path(__file__).resolve().parent.parent / "models" / "v6"))
 
-SAMPLERS = {
-    "notebook": "Original",
+SAMPLERS = {                 # key -> name recorded with every result
     "x0_clipped": "Clipped",
+    "notebook": "Original",
 }
-SAMPLER_HELP = ("Original is the training notebook's sampler; from scratch it gives silence or noise. Clipped keeps "
-                "each step inside the range of the training data (clip_denoised), which fixes that. On recordings "
-                "they sound the same.")
 RANGE_FILE = "latent_range.json"
 RANGE_QUANTILE = 0.0005  # per channel, both tails: the clamp keeps the middle 99.9% of real values
 
@@ -109,10 +107,16 @@ class LatentDiffusionPiano(PianoModel):
         self.name = f"Latent diffusion v6 ({u.get('steps', '?')} steps, {v.get('setting')})"
         self.files = {"unet": str(unet_path), "vae": str(vae_path)}
 
-        # The clipped sampler needs the range of real latents; without it only the notebook's sampler is offered.
+        # The clipped sampler needs the range of real latents; without it the notebook's sampler is used.
+        # One sampler is offered, so the GUI shows no switch; the key still goes with every request.
         self.clip_range = latent_range(self.folder, self)
-        self.samplers = {k: v for k, v in SAMPLERS.items() if k == "notebook" or self.clip_range is not None}
-        self.sampler_help = SAMPLER_HELP if len(self.samplers) > 1 else ""
+        if self.clip_range is None:
+            warnings.warn(f"{RANGE_FILE} not found in {self.folder}: the model falls back to the training "
+                          "notebook's sampler, and generation from scratch will give silence or noise. "
+                          "Add the file from the release.", stacklevel=2)
+        key = "x0_clipped" if self.clip_range is not None else "notebook"
+        self.samplers = {key: SAMPLERS[key]}
+        self.sampler_help = ""
 
     # -- slider ------------------------------------------------------------------------
 
@@ -171,9 +175,11 @@ class LatentDiffusionPiano(PianoModel):
     # -- generation ----------------------------------------------------------------------
 
     def generate(self, recording, strength, seed, progress: ProgressFn | None = None,
-                 sampler: str = "notebook") -> ModelOutput:
-        if sampler not in self.samplers:
-            raise ValueError(f"unknown sampler {sampler!r}; this model offers {list(self.samplers)}")
+                 sampler: str | None = None) -> ModelOutput:
+        sampler = sampler or next(iter(self.samplers))      # Clipped when the latent range is known
+        usable = [k for k in SAMPLERS if k != "x0_clipped" or self.clip_range is not None]
+        if sampler not in usable:
+            raise ValueError(f"unknown sampler {sampler!r}; this model can use {usable}")
         started = time.time()
         report = progress or (lambda *a: None)
         seed = int(seed)
@@ -211,7 +217,7 @@ class LatentDiffusionPiano(PianoModel):
 
         return ModelOutput(audio, mel_out, {
             "t0": t0, "T": self.T, "alpha_bar_t0": float(nb.alpha_bar[t0]), "from_scratch": from_scratch,
-            "sampler": self.samplers[sampler], "network_evaluations": t0, "vocoder": "project decoder (Griffin-Lim + mel refinement)",
+            "sampler": SAMPLERS[sampler], "network_evaluations": t0, "vocoder": "project decoder (Griffin-Lim + mel refinement)",
             "device": self.device, "model_seconds": round(time.time() - started, 1),
         })
 

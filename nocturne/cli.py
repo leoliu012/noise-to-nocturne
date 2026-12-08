@@ -2,7 +2,7 @@
 
 Examples
   python -m nocturne gui                                   # stand-in model, opens in the browser
-  python -m nocturne gui --model team_model:load --checkpoint models/v6 --sampler x0_clipped
+  python -m nocturne gui --model team_model:load --checkpoint models/v6
   python -m nocturne agent --strength 0.5 --echo           # hands-free: listen, think, play
   python -m nocturne agent --file examples/twinkle_rough.wav --once
   python -m nocturne devices                               # list microphones and speakers
@@ -28,7 +28,7 @@ def add_model_args(p: argparse.ArgumentParser):
     g.add_argument("--device", default=None, help="passed to the factories as device=... (e.g. cuda, mps, cpu)")
     g.add_argument("--sampler", default=None,
                    help="for models that offer several samplers, the default one "
-                        "(team_model: notebook or x0_clipped; default: the model's first)")
+                        "(default: the model's first)")
     g.add_argument("--samples", help="folder of precomputed samples (see nocturne/samples.py)")
     g.add_argument("--sessions-dir", default="sessions", help="where takes and results are saved ('' = off)")
     g.add_argument("--standin-delay", type=float, default=0.0,

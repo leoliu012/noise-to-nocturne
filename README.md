@@ -174,7 +174,7 @@ renderings, non-piano sounds).
 | Latent U-Net | Trained for 50,000 steps; loss falls from 0.34 to 0.21 |
 | GMM baseline | Fréchet distance 517 to the test set (real training clips: 210) |
 | Guided generation | Working at all six noise levels |
-| Generation from scratch | With the reference DDPM sampler, samples collapse to near-silence or saturated noise (Fréchet distance 58,310). A variant that clips the predicted clean latent at every step (the `clip_denoised` step of the DDPM reference code) gives piano-like samples in first tests; its Fréchet distance is being measured |
+| Generation from scratch | With the reference DDPM sampler, samples collapse to near-silence or saturated noise (Fréchet distance 58,310). A variant that clips the predicted clean latent at every step (the `clip_denoised` step of the DDPM reference code) gives piano-like samples in first tests and is the sampler the application uses; its Fréchet distance is being measured |
 | t₀ experiment | In progress |
 
 ## The application
@@ -194,8 +194,8 @@ REGENERATE appears whenever the piece on the screen was made from a recording; i
 fader is set differently from that piece. The last ten pieces, with their recordings, are kept across
 restarts: turning the RECENT knob (drag, scroll or arrow keys) slides through them on the screen, and
 pushing it plays the one shown. The PLAY / PAUSE knob follows the piece as it plays, with a ring of lights
-for the position: push it to play or pause, turn it to move through the piece. Slide switches choose the
-sampler and hands-free mode (the machine keeps listening for the next take).
+for the position: push it to play or pause, turn it to move through the piece. A slide switch turns on
+hands-free mode (the machine keeps listening for the next take).
 
 With the Clipped sampler, a third of the pieces generated from scratch come out nearly silent: an empty
 spectrogram or a few scattered notes (21 of 64 test runs; less than 8% of the spectrogram above −60 dB). The
@@ -210,7 +210,7 @@ see every result.
 (for example `http://127.0.0.1:7860/?studio`):
 
 * record or upload any sound, or leave the input empty to generate from scratch;
-* the strength slider with its t₀, a seed field for reproducible results, and the choice of sampler;
+* the strength slider with its t₀ and a seed field for reproducible results;
 * an optional melody route for humming and whistling (pitch tracking first);
 * input and output side by side, each with its mel-spectrogram, and a live preview of the spectrogram
   emerging from the noise while the model runs, with a Stop button;
@@ -233,9 +233,9 @@ without a microphone.
 and metadata, and the progress callback drives the live preview and the Stop button. The latent diffusion
 model is connected through `team_model/`, which uses the network definitions, noise schedule, reverse
 process and decoder of the training notebook without modification and loads the checkpoints strictly, so
-any mismatch between code and weights is reported at start-up. Two samplers are offered: **Original**, the
-training notebook's DDPM sampler, and **Clipped**, the same update with the predicted clean latent clamped
-to the range of real latents (see [team_model/README.md](team_model/README.md)). Without a model, the
+any mismatch between code and weights is reported at start-up. It samples with the training notebook's
+DDPM update, with the predicted clean latent clamped to the range of real latents at every step (see
+[team_model/README.md](team_model/README.md)). Without a model, the
 application runs a clearly labelled placeholder synthesizer, so that the interface can be tested without
 the weights.
 
@@ -465,7 +465,7 @@ terminal agent, allow desktop apps to use the microphone in Settings → Privacy
 | `FileNotFoundError: ... latent_unet.pt not found` | The weights are not in `models/v6`; repeat the weights step |
 | The page does not open, or port 7860 is in use | Open http://127.0.0.1:7860 by hand, or start with `--port 7861` |
 | The microphone does not work in the browser | Open the page at http://127.0.0.1 rather than a network address, or use `--share` (browsers allow recording only on HTTPS pages and on the local computer) |
-| Generation from scratch gives silence or noise | Select the **Clipped** sampler, or start with `--sampler x0_clipped` (see Current status) |
+| Generation from scratch gives silence or noise | Check that `models/v6` contains `latent_range.json` (see the weights step). Without it, the model falls back to the training notebook's sampler without the clamp, and a warning says so at start-up |
 | Generation is very slow | The model is running on the CPU. On Windows with an NVIDIA GPU, install the CUDA build of PyTorch (step 5) |
 
 ## Usage
@@ -478,7 +478,6 @@ python -m nocturne gui --model team_model:load --checkpoint models/v6
 
 | Option | Effect |
 |---|---|
-| `--sampler x0_clipped` | start with the Clipped sampler selected (default: `notebook`, the Original sampler) |
 | `--device cuda\|mps\|cpu` | choose the device instead of detecting it |
 | `--share` | create a temporary public HTTPS link, so others can use the application in their browser |
 | `--host 0.0.0.0` | serve on the local network (browsers allow microphone recording only over HTTPS or on localhost) |

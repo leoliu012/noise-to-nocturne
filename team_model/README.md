@@ -4,21 +4,23 @@ This package connects the project's latent diffusion model (a mel-spectrogram VA
 version 6 of the design) to the application as a `PianoModel`.
 
 ```bash
-python -m nocturne gui --model team_model:load --checkpoint models/v6                         # Original sampler selected
-python -m nocturne gui --model team_model:load --checkpoint models/v6 --sampler x0_clipped    # Clipped sampler selected
+python -m nocturne gui --model team_model:load --checkpoint models/v6
 ```
 
-## Samplers
+## Sampler
 
-The GUI offers a **Sampler** switch (bottom right of the Device view, under More settings in the Studio
-view, and in the Compare tab):
+The application samples with `x0_clipped` (recorded as **Clipped**): the training notebook's update with the
+predicted clean latent clamped at every step (see below). It is required for generation from scratch, and
+the GUI offers no other sampler. The training notebook's reverse process without the clamp (`notebook`,
+recorded as **Original**) remains available to code for comparisons:
 
-* `notebook`, shown as **Original**: the training notebook's DDPM reverse process, unchanged.
-* `x0_clipped`, shown as **Clipped**: the same update with the predicted clean latent clamped at every step
-  (see below). Required for generation from scratch.
+```python
+from team_model import load
+model = load("models/v6")
+out = model.generate(recording, 0.5, seed=1, sampler="notebook")
+```
 
-`--sampler` sets the initial position of the switches; the agent has no switch and uses it directly. Every
-saved result records the sampler that produced it.
+Every saved result records the sampler that produced it.
 
 ## Files
 
@@ -33,7 +35,8 @@ in git.
 | `eval_crops.npz` | optional: held-out evaluation crops, used by a test of the mel pipeline |
 
 `latent_range.json` is computed once and cached next to the weights, from `latents_train.pt` (the training
-latents) when present, otherwise from `eval_crops.npz`. Without either, only the Original sampler is offered.
+latents) when present, otherwise from `eval_crops.npz`. Without any of the three, the model falls back to the
+Original sampler and a warning says so when it loads.
 
 ## Implementation
 
@@ -95,6 +98,6 @@ Guided generation barely changes, because the clamp rarely takes effect there. O
 samplers differ by 0.008 dB (strength 0.5) and 0.009 dB (strength 0.9) on average, and their chroma
 similarity to the input is identical (0.915 and 0.735).
 
-The Original sampler remains the default until the Clipped sampler has been evaluated with the Fréchet
-distance. Alternatives that address the cause directly, v-prediction or a schedule that stops short of
+The application uses the Clipped sampler; its Fréchet distance is still being measured.
+Alternatives that address the cause directly, v-prediction or a schedule that stops short of
 ᾱ ≈ 0, would require retraining.
