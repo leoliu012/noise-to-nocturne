@@ -432,6 +432,7 @@ body {background: #0c0c0b;}
 .dv-switches {display: flex; justify-content: center; gap: 10px 28px; flex-wrap: wrap;
   margin-top: clamp(0px, 1vh, 8px);}
 .dv-sw {display: flex; align-items: center; gap: 12px;}
+.dv-sw-stack {display: flex; flex-direction: column; align-items: flex-end; gap: 8px;}  /* hands-free, no limit under it */
 .dv-sw-body {position: relative; display: flex; align-items: center; gap: 9px; cursor: pointer;}
 .dv .dv-sw-body input {position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; opacity: 0;
   pointer-events: none;}

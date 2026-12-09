@@ -8,6 +8,7 @@ Studio holds the model (and optionally the baseline) and turns one Request into 
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from dataclasses import asdict, dataclass, field
@@ -24,6 +25,7 @@ from .standin import StandIn
 
 ROUTES = ("direct", "melody")
 PLAYBACK_RMS_DB = -18.0
+SECTION_OVERLAP = 0.5   # seconds shared by neighbouring sections of a long take, crossfaded when they are joined
 
 
 @dataclass
@@ -34,6 +36,7 @@ class Request:
     route: str = "direct"          # "direct", or "melody": pYIN -> sine rendering first (for humming)
     which: str = "model"           # "model" or "baseline"
     sampler: str | None = None     # a key of model.samplers; None: the studio's default
+    max_seconds: float | None = None  # longest take used; None: the studio's max_input_seconds; math.inf: no cap
 
 
 @dataclass
@@ -137,18 +140,21 @@ class Studio:
             return {}
 
     def input_limit(self, model: PianoModel) -> float:
-        limits = [self.max_input_seconds] + ([model.max_input_seconds] if model.max_input_seconds else [])
-        return min(limits)
+        """Longest take used. Takes longer than the model's own window are generated in sections."""
+        return self.max_input_seconds
 
-    def load_input(self, source, model: PianoModel | None = None) -> tuple[np.ndarray | None, float | None]:
-        """Returns (audio at the model's rate or None if empty/silent, seconds it was cut to or None)."""
+    def load_input(self, source, model: PianoModel | None = None,
+                   limit: float | None = None) -> tuple[np.ndarray | None, float | None]:
+        """Returns (audio at the model's rate or None if empty/silent, seconds it was cut to or None).
+
+        limit: seconds kept; None: the studio's input_limit; math.inf: the whole take."""
         if source is None:
             return None, None
         model = model or self.model
         y = audio.load_audio(source, model.sample_rate)
-        limit = self.input_limit(model)
+        limit = self.input_limit(model) if limit is None else limit
         cut = None
-        if len(y) > limit * model.sample_rate:
+        if math.isfinite(limit) and len(y) > limit * model.sample_rate:
             y, cut = y[: int(limit * model.sample_rate)], limit
         if len(y) < model.sample_rate * 0.2 or audio.rms_db(y) < -70:
             return None, None  # empty or silent: treat as "no recording"
@@ -176,7 +182,7 @@ class Studio:
         seed = int(request.seed) if request.seed is not None else random.randint(0, 99999)
         info: dict[str, Any] = {}
 
-        y_in, cut = self.load_input(request.audio, model)
+        y_in, cut = self.load_input(request.audio, model, request.max_seconds)
         y_cond = y_in
         if y_in is not None and request.route == "melody":
             if progress:
@@ -193,14 +199,26 @@ class Studio:
 
         strength = float(np.clip(request.strength, 0.0, 1.0)) if y_cond is not None else 1.0
         sampler = self.sampler_choice(model, request.sampler)
-        out = model.generate(y_cond, strength, seed, progress, **({"sampler": sampler} if sampler else {}))
-        y_out = audio.to_mono_float(out.audio)
+        extra = {"sampler": sampler} if sampler else {}
+        window = model.max_input_seconds
+        if y_cond is not None and window and len(y_cond) > window * sr:
+            y_out, out_mel, out_info = self.generate_sections(model, y_cond, strength, seed, progress, extra)
+        else:
+            out = model.generate(y_cond, strength, seed, progress, **extra)
+            y_out, out_mel, out_info = audio.to_mono_float(out.audio), out.mel, out.info
+        info = {**info, **(out_info or {})}
+        return self.assemble(model, y_in, y_cond, y_out, out_mel, info, strength=strength, seed=seed,
+                             route=request.route, started=started, cut=cut, sampler=sampler, progress=progress)
+
+    def assemble(self, model: PianoModel, y_in, y_cond, y_out: np.ndarray, out_mel, info: dict, *,
+                 strength: float, seed: int, route: str, started: float, cut: float | None,
+                 sampler: str | None, progress: ProgressFn | None = None) -> Generation:
+        """The Generation for a finished output: playback level, pictures, note match."""
+        sr = model.sample_rate
         if y_out.size == 0 or not np.all(np.isfinite(y_out)):
             raise RuntimeError(f"{model.name} returned empty or non-finite audio")
-        info = {**info, **(out.info or {})}
         if y_cond is None:
             info.setdefault("from_scratch", True)
-
         faith = None
         if y_in is not None and y_cond is not None and not info.get("from_scratch", False):
             faith = audio.chroma_similarity(audio.normalize_loudness(y_in, -20.0), y_out, sr)
@@ -208,12 +226,84 @@ class Studio:
             progress(1.0, "done", None)
         return Generation(
             output_audio=audio.normalize_loudness(y_out, PLAYBACK_RMS_DB), sample_rate=sr,
-            output_mel=out.mel if out.mel is not None else self.picture(y_out, model),
+            output_mel=out_mel if out_mel is not None else self.picture(y_out, model),
             input_audio=y_in, input_mel=self.picture(y_cond, model) if y_cond is not None else None,
             conditioning_audio=y_cond, model_name=model.name,
             is_trained_model=bool(getattr(model, "is_trained_model", True)),
-            strength=strength, seed=seed, route=request.route, seconds=round(time.time() - started, 2),
+            strength=strength, seed=seed, route=route, seconds=round(time.time() - started, 2),
             input_cut_to=cut, faithfulness=faith, sampler=sampler, info=info)
+
+    # -- long takes: overlapping sections of the model's window ------------------------
+
+    @staticmethod
+    def section_starts(n: int, length: int, overlap: int) -> list[int]:
+        """Starts of the sections that cover n samples: one every length - overlap samples, as far as they fit,
+        then one that ends exactly at n. A section's start never depends on how long the take turns out to be,
+        so sections can be made while the take is still being recorded (see device.py)."""
+        if n <= length:
+            return [0]
+        starts = list(range(0, n - length + 1, length - overlap))
+        if starts[-1] + length < n:
+            starts.append(n - length)
+        return starts
+
+    def section(self, model: PianoModel, chunk: np.ndarray, strength: float, seed: int,
+                progress: ProgressFn | None, extra: dict) -> tuple[np.ndarray, dict]:
+        """One section: the model's output for one window, at the chunk's own level in the take.
+
+        The model levels each input on its own, so the output is scaled back to the chunk's level, which keeps
+        the take's quiet and loud passages (at most 30x gain)."""
+        out = model.generate(chunk, strength, seed, progress, **extra)
+        seg = audio.to_mono_float(out.audio)[: len(chunk)]
+        seg = np.pad(seg, (0, len(chunk) - len(seg)))
+        seg_rms = float(np.sqrt(np.mean(seg.astype(np.float64) ** 2))) + 1e-12
+        chunk_rms = float(np.sqrt(np.mean(chunk.astype(np.float64) ** 2))) + 1e-12
+        return (seg * min(chunk_rms / seg_rms, 30.0)).astype(np.float32), dict(out.info or {})
+
+    @staticmethod
+    def join_sections(n: int, length: int, starts: list[int], segs: list[np.ndarray]) -> np.ndarray:
+        """Overlap-add the sections, fading each one in and out over the part it shares with its neighbours."""
+        total, weight = np.zeros(n), np.zeros(n)
+        for i, (start, seg) in enumerate(zip(starts, segs)):
+            ramp = np.ones(len(seg))
+            if i > 0:
+                shared = starts[i - 1] + length - start
+                ramp[:shared] = np.linspace(0.0, 1.0, shared + 2)[1:-1]
+            if i < len(starts) - 1:
+                shared = start + length - starts[i + 1]
+                ramp[len(seg) - shared :] = np.minimum(ramp[len(seg) - shared :], np.linspace(1.0, 0.0, shared + 2)[1:-1])
+            total[start : start + len(seg)] += seg * ramp
+            weight[start : start + len(seg)] += ramp
+        return (total / np.maximum(weight, 1e-6)).astype(np.float32)
+
+    def sections_info(self, model: PianoModel, first: dict, starts: list[int]) -> dict:
+        sr, length = model.sample_rate, int(model.max_input_seconds * model.sample_rate)
+        info = dict(first)
+        overlaps = [starts[i] + length - starts[i + 1] for i in range(len(starts) - 1)]
+        info.update(sections=len(starts), section_seconds=round(length / sr, 2),
+                    section_overlap_seconds=round(min(overlaps) / sr, 2) if overlaps else 0.0)
+        if "network_evaluations" in info:
+            info["network_evaluations"] = int(info["network_evaluations"]) * len(starts)
+        return info
+
+    def generate_sections(self, model: PianoModel, y: np.ndarray, strength: float, seed: int,
+                          progress: ProgressFn | None, extra: dict) -> tuple[np.ndarray, None, dict]:
+        """A take longer than the model's window, made as overlapping sections joined with crossfades.
+        Section i uses seed + i. The whole result is levelled for playback afterwards."""
+        sr = model.sample_rate
+        length, overlap = int(model.max_input_seconds * sr), int(SECTION_OVERLAP * sr)
+        starts = self.section_starts(len(y), length, overlap)
+        n, segs, first = len(starts), [], {}
+        for i, start in enumerate(starts):
+            def part(fraction, message="", preview=None, i=i):
+                if progress:
+                    words = f"section {i + 1} of {n}" + (f": {message}" if message else "")
+                    progress((i + min(max(float(fraction), 0.0), 1.0)) / n, words, preview)
+
+            seg, info = self.section(model, y[start : start + length], strength, seed + i, part, extra)
+            segs.append(seg)
+            first = first or info
+        return self.join_sections(len(y), length, starts, segs), None, self.sections_info(model, first, starts)
 
     def log(self, gen: Generation, tag: str = "") -> Path | None:
         """Save under sessions_dir/<time>-<tag>/ ; the takes can later join the experiment's input set."""

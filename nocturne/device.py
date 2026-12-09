@@ -20,6 +20,9 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
+import os
+import random
 import threading
 import time
 import uuid
@@ -30,11 +33,17 @@ import numpy as np
 from PIL import Image
 
 from . import audio
-from .engine import Generation, Request, Studio, samplers_of
+from .engine import SECTION_OVERLAP, Generation, Request, Studio, samplers_of
 from .model_api import Cancelled
 from .viz import mel_image
 
 DEFAULT_STRENGTH = 0.5   # the Change slider: share of the take replaced by noise, 1 - alpha_bar(t0)
+DEVICE_MAX_SECONDS = 30.0  # a LISTEN take stops here unless NO LIMIT is on; longer than the model's window
+                           # (11.9 s), it is made in overlapping sections (Studio.generate_sections)
+STREAM_IDLE = 60.0         # a take still being recorded is dropped after this long without new audio
+BUILD = f"{int(time.time())}-{os.getpid()}"   # changes on every server start: a page from before reloads
+STALE = "The app was updated while this page was open. Reload the page (Cmd+R or Ctrl+R) and play again."
+STREAM_MARGIN = 0.25       # seconds recorded past a section's end before it is composed (resampling edge)
 HISTORY = 10             # pieces kept on the device
 # What a slider value does, in words (upper bound, sentence). The Studio uses the same sentences.
 CHANGE_WORDS = [
@@ -100,6 +109,7 @@ class _Job:
         self.cancel = threading.Event()
         self.state = "waiting"        # waiting (for the model), working, done, stopped, error
         self.fraction = 0.0
+        self.message = ""             # the model's latest progress words, e.g. "section 2 of 3: ..."
         self.preview = None           # latest preview mel from the model
         self.preview_n = 0
         self.attempt = 1              # 2 and 3: SOMETHING NEW started again after a nearly silent start
@@ -109,10 +119,36 @@ class _Job:
         self.created = time.time()
 
 
+class _Stream:
+    """A take that is still being recorded. Each section of the model's window is composed as soon as it has
+    been recorded, so only the last one is left when the player presses STOP (Studio.section_starts)."""
+
+    def __init__(self, rate: int, strength: float, sampler: str | None, no_limit: bool):
+        self.id = uuid.uuid4().hex[:12]
+        self.rate, self.strength, self.sampler, self.no_limit = rate, strength, sampler, no_limit
+        self.seed = random.randint(0, 99999)
+        self.raw: list[np.ndarray] = []           # the take so far, at the browser's rate
+        self.n_raw = 0
+        self.done: dict[int, tuple[np.ndarray, dict]] = {}   # section start (model samples) -> (output, info)
+        self.mutex = threading.Lock()
+        self.wake = threading.Event()             # new audio arrived
+        self.final = threading.Event()            # STOP: make no new sections in the background
+        self.cancel = threading.Event()           # the take was dropped, or a new one began
+        self.touched = time.time()
+        self.thread: threading.Thread | None = None
+
+    def take(self) -> np.ndarray:
+        with self.mutex:
+            return np.concatenate(self.raw) if self.raw else np.zeros(0, np.float32)
+
+
 class DeviceBackend:
-    def __init__(self, studio: Studio, lock: threading.Lock | None = None, history_size: int = HISTORY):
+    def __init__(self, studio: Studio, lock: threading.Lock | None = None, history_size: int = HISTORY,
+                 check_build: bool = False):
         self.studio = studio
+        self.check_build = check_build      # the app sets it: a page from an earlier server start must reload
         self.lock = lock or threading.Lock()
+        self.streams: dict[str, _Stream] = {}
         self.jobs: dict[str, _Job] = {}
         self.history_size = history_size
         self.history: list[dict] = []          # newest first: {"public": {...}, "audio": y, "sr": sr, "take": y or None}
@@ -126,7 +162,8 @@ class DeviceBackend:
             "model": model.name,
             "trained": bool(getattr(model, "is_trained_model", True)),
             "guided": bool(getattr(model, "supports_guided", True)),
-            "max_seconds": round(min(self.studio.input_limit(model), 12.0) - 0.15, 2),
+            "max_seconds": DEVICE_MAX_SECONDS,   # longer takes are made in sections of the model's window
+            "window_seconds": getattr(model, "max_input_seconds", None),
             "strength": DEFAULT_STRENGTH,
             "t0": [None if v is None else int(v) for v in t0] if any(v is not None for v in t0) else [],
             "T": self.studio.describe_strength(1.0).get("T"),
@@ -136,25 +173,55 @@ class DeviceBackend:
             "sampler": self.studio.sampler_choice(model),
             "sampler_help": getattr(model, "sampler_help", "") or "",
             "history_size": self.history_size,
+            "build": BUILD,
         }
 
     # -- server functions ---------------------------------------------------------------
 
+    @staticmethod
+    def _decode(data) -> tuple[int, np.ndarray]:
+        """The page's 16-bit PCM (base64) and its rate; ValueError if it cannot be read."""
+        rate = int(data.get("rate") or 0)
+        if not 8000 <= rate <= 192000:
+            raise ValueError(rate)
+        raw = base64.b64decode(data.get("pcm") or "")
+        return rate, np.frombuffer(raw[: len(raw) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+
+    def _stale(self, data) -> bool:
+        return self.check_build and data.get("build") != BUILD
+
     def start(self, data) -> dict:
         data = data if isinstance(data, dict) else {}
+        if self._stale(data):                # older pages send no build, so they show STALE and stop
+            return {"error": "stale", "message": STALE}
         model = self.studio.model
-        take = None
-        if data.get("pcm"):
+        take, stream = None, None
+        if data.get("stream"):                                   # STOP on a take composed while recording
+            stream = self.streams.pop(str(data["stream"]), None)
+            if stream is None:
+                return {"error": "stream_gone"}                  # the page sends the whole take instead
             try:
-                rate = int(data.get("rate") or 0)
-                if not 8000 <= rate <= 192000:
+                rate, rest = self._decode(data)
+                if rate != stream.rate:
                     raise ValueError(rate)
-                raw = base64.b64decode(data["pcm"])
-                y = np.frombuffer(raw[: len(raw) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+            except Exception:
+                stream.cancel.set()
+                return {"error": "bad_audio", "message": "The recording could not be read."}
+            self._append(stream, rest)
+            y = stream.take()[: max(0, int(data.get("total") or stream.n_raw))]
+        if data.get("pcm") and stream is None:
+            try:
+                rate, y = self._decode(data)
             except Exception:
                 return {"error": "bad_audio", "message": "The recording could not be read."}
-            y_in, _ = self.studio.load_input((rate, y[: int(rate * 13)]))
+        if stream is not None or data.get("pcm"):
+            no_limit = bool(data.get("no_limit"))
+            if not no_limit:
+                y = y[: int(rate * (DEVICE_MAX_SECONDS + 1))]
+            y_in, _ = self.studio.load_input((rate, y), limit=math.inf if no_limit else DEVICE_MAX_SECONDS)
             if y_in is None:
+                if stream is not None:
+                    stream.cancel.set()
                 return {"error": "quiet", "message": QUIET}
             take = (model.sample_rate, y_in)
         elif data.get("again"):                                  # REGENERATE: the take of a kept piece
@@ -170,11 +237,165 @@ class DeviceBackend:
         self._remember(job)
         sampler = data.get("sampler")
         sampler = sampler if sampler in samplers_of(model) else None      # unknown key: the default
-        request = Request(audio=take, strength=strength, seed=None, route="direct", which="model",
-                          sampler=sampler)
-        threading.Thread(target=self._run, args=(job, request), daemon=True).start()
+        window = getattr(model, "max_input_seconds", None)
+        if (stream is not None and window and strength < 1 and strength == stream.strength
+                and sampler == stream.sampler and len(take[1]) > window * model.sample_rate):
+            job.state = "working"   # the model may be busy, but with this take's own section, not the Studio
+            threading.Thread(target=self._finish_stream, args=(job, stream, take[1]), daemon=True).start()
+            picture = picture_url(self.studio.picture(take[1], model))
+            return {"job": job.id, "picture": picture, "waiting": False}
+        else:                       # a short take, or the slider moved while recording: made from the start
+            if stream is not None:
+                stream.cancel.set()
+            request = Request(audio=take, strength=strength, seed=None, route="direct", which="model",
+                              sampler=sampler, max_seconds=math.inf)     # the take was already cut above
+            threading.Thread(target=self._run, args=(job, request), daemon=True).start()
         picture = picture_url(self.studio.picture(take[1], model)) if take else None
         return {"job": job.id, "picture": picture, "waiting": self.lock.locked()}
+
+    def stream_open(self, data) -> dict:
+        """LISTEN began: compose each section as soon as it is recorded. A new take drops any other."""
+        data = data if isinstance(data, dict) else {}
+        if self._stale(data):
+            return {"error": "stale", "message": STALE}
+        model = self.studio.model
+        try:
+            rate = int(data.get("rate") or 0)
+            strength = float(np.clip(float(data.get("strength", DEFAULT_STRENGTH)), 0.0, 1.0))
+            if not 8000 <= rate <= 192000:
+                raise ValueError(rate)
+        except (TypeError, ValueError):
+            return {"error": "bad_audio"}
+        if strength >= 1 or not getattr(model, "max_input_seconds", None) or not model.supports_guided:
+            return {"stream": None}                              # nothing to compose ahead
+        for old in list(self.streams.values()):
+            old.cancel.set()
+            old.wake.set()
+        self.streams.clear()
+        sampler = data.get("sampler")
+        stream = _Stream(rate, strength, sampler if sampler in samplers_of(model) else None,
+                         bool(data.get("no_limit")))
+        self.streams[stream.id] = stream
+        stream.thread = threading.Thread(target=self._stream_worker, args=(stream,), daemon=True)
+        stream.thread.start()
+        return {"stream": stream.id}
+
+    def stream_push(self, data) -> dict:
+        data = data if isinstance(data, dict) else {}
+        stream = self.streams.get(str(data.get("stream")))
+        if stream is None:
+            return {"ok": False}
+        try:
+            rate, y = self._decode(data)
+            if rate != stream.rate:
+                raise ValueError(rate)
+        except Exception:
+            return {"ok": False}
+        self._append(stream, y)
+        return {"ok": True, "ready": len(stream.done)}
+
+    def stream_cancel(self, data) -> dict:
+        stream = self.streams.pop(str(data.get("stream")), None) if isinstance(data, dict) else None
+        if stream is not None:
+            stream.cancel.set()
+            stream.wake.set()
+        return {"ok": True}
+
+    def _append(self, stream: _Stream, y: np.ndarray):
+        with stream.mutex:
+            if not stream.no_limit:                              # past the cap nothing more is kept
+                y = y[: max(0, int(stream.rate * (DEVICE_MAX_SECONDS + 1)) - stream.n_raw)]
+            if len(y):
+                stream.raw.append(y.astype(np.float32))
+                stream.n_raw += len(y)
+            stream.touched = time.time()
+        stream.wake.set()
+
+    def _grid(self) -> tuple[int, int, int]:
+        model = self.studio.model
+        sr = model.sample_rate
+        length = int(model.max_input_seconds * sr)
+        return sr, length, length - int(SECTION_OVERLAP * sr)
+
+    def _stream_worker(self, stream: _Stream):
+        """While the take is recorded: compose section k as soon as k * step + window seconds are in."""
+        model = self.studio.model
+        sr, length, step = self._grid()
+        extra = {"sampler": stream.sampler} if stream.sampler else {}
+
+        def check(fraction=0.0, message="", preview=None):
+            if stream.cancel.is_set():
+                raise Cancelled()
+
+        k = 0
+        while not (stream.cancel.is_set() or stream.final.is_set()):
+            stream.wake.wait(0.5)
+            stream.wake.clear()
+            if time.time() - stream.touched > STREAM_IDLE:       # the page went away
+                stream.cancel.set()
+                self.streams.pop(stream.id, None)
+                break
+            if stream.n_raw * sr / stream.rate < k * step + length + STREAM_MARGIN * sr:
+                continue
+            y = audio.load_audio((stream.rate, stream.take()), sr)
+            start = k * step
+            try:
+                with self.lock:
+                    if stream.cancel.is_set():
+                        break
+                    seg, info = self.studio.section(model, y[start : start + length], stream.strength,
+                                                    stream.seed + k, check, extra)
+            except Cancelled:
+                break
+            except Exception:                                    # made again after STOP
+                break
+            stream.done[start] = (seg, info)
+            k += 1
+
+    def _finish_stream(self, job: _Job, stream: _Stream, y_in: np.ndarray):
+        """STOP: wait for the section being made, make the rest, and join them all."""
+        model = self.studio.model
+        sr, length, step = self._grid()
+        extra = {"sampler": stream.sampler} if stream.sampler else {}
+        started = time.time()
+        stream.final.set()
+        stream.wake.set()
+        try:
+            starts = self.studio.section_starts(len(y_in), length, length - step)
+            n = len(starts)
+            if stream.thread is not None and stream.thread.is_alive():
+                made = sum(1 for s in starts if s in stream.done)
+                job.fraction = made / n
+                job.message = f"finishing section {made + 1} of {n}, begun while recording"
+                stream.thread.join()
+            ready = sum(1 for s in starts if s in stream.done)
+            todo = [(i, s) for i, s in enumerate(starts) if s not in stream.done]
+            job.fraction, job.message = ready / n, f"{ready} of {n} sections made while recording"
+            with self.lock:
+                job.state = "working"
+                for k, (i, start) in enumerate(todo):
+                    def part(fraction, message="", preview=None, k=k, i=i):
+                        if job.cancel.is_set():
+                            raise Cancelled()
+                        job.fraction = max(job.fraction, (ready + k + min(max(float(fraction), 0), 1)) / n)
+                        job.message = f"section {i + 1} of {n}" + (f": {message}" if message else "")
+                        if preview is not None:
+                            job.preview, job.preview_n = preview, job.preview_n + 1
+
+                    stream.done[start] = self.studio.section(model, y_in[start : start + length], stream.strength,
+                                                             stream.seed + i, part, extra)
+            y_out = self.studio.join_sections(len(y_in), length, starts, [stream.done[s][0] for s in starts])
+            info = self.studio.sections_info(model, stream.done[starts[0]][1], starts)
+            info["sections_ready_at_stop"] = ready
+            gen = self.studio.assemble(model, y_in, y_in, y_out, None, info, strength=stream.strength,
+                                       seed=stream.seed, route="direct", started=started, cut=None,
+                                       sampler=self.studio.sampler_choice(model, stream.sampler))
+            self._deliver(job, gen)
+        except Cancelled:
+            job.state = "stopped"
+        except Exception as exc:  # shown on the device
+            job.error = str(exc) or type(exc).__name__
+            job.state = "error"
 
     def poll(self, data) -> dict:
         data = data if isinstance(data, dict) else {}
@@ -183,7 +404,7 @@ class DeviceBackend:
         if job is None:
             return {"job": job_id, "state": "error", "error": "That request is gone. Please try again."}
         out = {"job": job.id, "state": job.state, "fraction": round(job.fraction, 3), "attempt": job.attempt,
-               "tries": job.tries}
+               "tries": job.tries, "message": job.message}
         try:
             seen = int(data.get("seen") or 0)
         except (TypeError, ValueError):
@@ -290,6 +511,13 @@ class DeviceBackend:
         scratch = request.audio is None or request.strength >= 1
         return scratch and self.studio.sampler_choice(self.studio.model, request.sampler) in RETRY_SAMPLERS
 
+    def _deliver(self, job: _Job, gen: Generation):
+        """Save the piece, keep it in Recent, and hand it to the page."""
+        self.studio.log(gen, tag="device")
+        public = self._keep_generation(gen)
+        job.result = {**public, "audio": wav_url(gen.output_audio, gen.sample_rate)}
+        job.state = "done"
+
     def _run(self, job: _Job, request: Request):
         check = {"due": False}
 
@@ -297,6 +525,7 @@ class DeviceBackend:
             if job.cancel.is_set():
                 raise Cancelled()
             job.fraction = max(job.fraction, min(float(fraction), 1.0))
+            job.message = str(message or "")
             if preview is not None:
                 job.preview, job.preview_n = preview, job.preview_n + 1
                 if check["due"] and fraction >= EMPTY_CHECK_AT:
@@ -321,10 +550,7 @@ class DeviceBackend:
                         job.fraction, job.preview = 0.0, None
             if job.tries > 1:
                 gen.info.update(device_tries=job.attempt, device_seconds=round(time.time() - started, 1))
-            self.studio.log(gen, tag="device")
-            public = self._keep_generation(gen)
-            job.result = {**public, "audio": wav_url(gen.output_audio, gen.sample_rate)}
-            job.state = "done"
+            self._deliver(job, gen)
         except Cancelled:
             job.state = "stopped"
         except Exception as exc:  # shown on the device
@@ -348,10 +574,20 @@ def device_panel(backend: DeviceBackend) -> gr.HTML:
     def device_audio(data):
         return backend.audio_of(data)
 
+    def device_stream_open(data):
+        return backend.stream_open(data)
+
+    def device_stream_push(data):
+        return backend.stream_push(data)
+
+    def device_stream_cancel(data):
+        return backend.stream_cancel(data)
+
     return gr.HTML(value="", html_template=DEVICE_HTML, js_on_load=DEVICE_JS, apply_default_css=False,
                    config=backend.config(), elem_id="nn-device",
                    server_functions=[device_start, device_poll, device_stop, device_history,
-                                     device_audio])
+                                     device_audio, device_stream_open, device_stream_push,
+                                     device_stream_cancel])
 
 
 DEVICE_HTML = """
@@ -391,10 +627,17 @@ DEVICE_HTML = """
     </div>
     <div class="dv-switches">
       <div class="dv-sw dv-samp"></div>
-      <div class="dv-sw">
-        <span class="dv-silk">Hands-free</span>
-        <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-hands"
-          aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
+      <div class="dv-sw-stack">
+        <div class="dv-sw">
+          <span class="dv-silk">Hands-free</span>
+          <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-hands"
+            aria-label="Hands-free"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
+        </div>
+        <div class="dv-sw" title="Off: a take stops at the time limit. On: it runs until you press STOP (hands-free: until you go quiet).">
+          <span class="dv-silk dv-limit-label">No limit</span>
+          <label class="dv-sw-body"><span class="dv-sw-pos">Off</span><input type="checkbox" class="dv-nolimit"
+            aria-label="No time limit on a take"><span class="dv-sw-track"><span class="dv-sw-knob"></span></span><span class="dv-sw-pos">On</span></label>
+        </div>
       </div>
     </div>
   </section>
@@ -474,6 +717,8 @@ DEVICE_JS = r"""
   const fader = $('.dv-fader'), range = $('.dv-range'), rangeVal = $('.dv-range-val'), tEl = $('.dv-t');
   const wordsEl = $('.dv-words'), knob = $('.dv-knob'), dial = $('.dv-dial'), dotsEl = $('.dv-dots');
   const hands = $('.dv-hands'), fullBtn = $('.dv-full'), micLed = $('.dv-mic-led');
+  const nolimit = $('.dv-nolimit');
+  $('.dv-limit-label').textContent = 'No ' + Math.round(cfg.max_seconds) + ' s limit';
   const seek = $('.dv-seek'), seekDial = $('.dv-seekdial'), arcEl = $('.dv-arc'), seekEnd = $('.dv-seek-end');
   const SILENCE = 1.6, PREROLL = 0.35, MIN_HEARD = 0.25, LEDS = 40, ARC = 25, SEEK_STEP = 0.5;
   const N = Math.max(2, cfg.history_size), STEP = 270 / (N - 1);      // knob positions over a 270 degree sweep
@@ -496,6 +741,8 @@ DEVICE_JS = r"""
                      thinking: 'Cancel', playing: 'Stop playing'};
 
   let state = 'idle', job = null, seen = 0, thinkingWords = '', frac = 0, scratchJob = false, regenJob = false, waitingStudio = false;
+  let thinkingSince = 0;
+  const CANCEL_GRACE_MS = 2000;
   let attempt = 1, tries = 1;                 // SOMETHING NEW starts over when its start is nearly silent
   let items = [], sel = 0, playing = null, invite = false;        // kept pieces (newest first), the one sounding
   let deck = {id: null, audio: null}, scrub = null, cue = null;    // the audio element for the piece on screen
@@ -593,6 +840,7 @@ DEVICE_JS = r"""
   function setState(s, words, err) {
     const was = state;
     state = s;
+    if (s === 'thinking' && was !== 'thinking') thinkingSince = performance.now();
     root.dataset.state = s;
     iconEl.innerHTML = (s === 'listening' || s === 'playing') ? ICON.stop : s === 'thinking' ? ICON.cancel : ICON.mic;
     orb.setAttribute('aria-label', ORB_LABEL[s]);
@@ -850,8 +1098,16 @@ DEVICE_JS = r"""
   }
 
   // ---- microphone ------------------------------------------------------------------------
-  async function openMic() {
-    if (mic) return mic;
+  // The microphone is opened once, when the page starts, and stays open. In the built-in browser on a MacBook a
+  // new input stream comes through about 15-20 dB too quiet for its first ~3.4 s, so a stream opened at LISTEN
+  // lost the start of every take. onAudio keeps samples only while a take (rec) is running.
+  let micOpening = null;
+  function openMic() {
+    if (mic) return Promise.resolve(mic);
+    if (!micOpening) micOpening = connectMic().finally(() => { micOpening = null; });
+    return micOpening;
+  }
+  async function connectMic() {
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const e = new Error('insecure'); e.name = 'Insecure'; throw e;
     }
@@ -859,7 +1115,6 @@ DEVICE_JS = r"""
       {audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
-    if (ctx.state === 'suspended') await ctx.resume();
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const sink = ctx.createGain();
@@ -869,13 +1124,10 @@ DEVICE_JS = r"""
     proc.onaudioprocess = (e) => onAudio(e.inputBuffer.getChannelData(0));
     return mic;
   }
-  function closeMic() {
-    if (!mic) return;
-    const m = mic; mic = null;
-    m.proc.onaudioprocess = null;
-    try { m.src.disconnect(); m.proc.disconnect(); m.sink.disconnect(); } catch (e) {}
-    m.stream.getTracks().forEach((t) => t.stop());
-    m.ctx.close().catch(() => {});
+  async function readyMic() {                // from a click or key press, so the audio context may start
+    const m = await openMic();
+    if (m.ctx.state === 'suspended') await m.ctx.resume();
+    return m;
   }
   function micError(e) {
     const name = (e && e.name) || '';
@@ -887,7 +1139,8 @@ DEVICE_JS = r"""
     setState('idle', words, true);
   }
   function newRec(started) {
-    return {started, pre: [], preLen: 0, chunks: [], len: 0, heard: 0, quiet: 0, run: 0, peak: -90,
+    // manual: started with LISTEN, so only STOP (or the time limit) ends it; hands-free takes end on silence
+    return {started, manual: started, pre: [], preLen: 0, chunks: [], len: 0, heard: 0, quiet: 0, run: 0, peak: -90,
             calib: started ? 1 : 0, floorSum: 0, floorN: 0};
   }
   function onAudio(x) {
@@ -913,27 +1166,76 @@ DEVICE_JS = r"""
       return;
     }
     rec.chunks.push(buf); rec.len += dt; rec.peak = Math.max(rec.peak, db);
+    if (rec.streamReady && rec.len - rec.pushedLen >= PUSH_EVERY) pushStream(rec);
     if (loud) { rec.heard += dt; rec.quiet = 0; } else { rec.quiet += dt; }
-    if (rec.heard >= MIN_HEARD && rec.quiet >= SILENCE) finishTake('silence');
-    else if (rec.len >= cfg.max_seconds) finishTake('max');
+    if (!rec.manual && rec.heard >= MIN_HEARD && rec.quiet >= SILENCE) finishTake('silence');
+    else if (!nolimit.checked && rec.len >= cfg.max_seconds) finishTake('max');
+  }
+  function listeningWords(r) {
+    return r.manual ? 'Listening… press STOP or space when you’re done.' : 'Listening… I’ll stop when you do.';
   }
   function beginTake() {
     rec.started = true; rec.chunks = rec.pre; rec.len = rec.preLen; rec.calib = 1;
-    setState('listening', 'Listening… I’ll stop when you do.');
+    setState('listening', listeningWords(rec));
+    openStream(rec);
   }
   async function startListening() {
-    try { await openMic(); } catch (e) { return micError(e); }
+    try { await readyMic(); } catch (e) { return micError(e); }
     rec = newRec(true);
-    setState('listening', 'Listening… I’ll stop when you do.');
+    setState('listening', listeningWords(rec));
+    openStream(rec);
+  }
+
+  // ---- composing while recording -------------------------------------------------------
+  // Each section of the model's window is composed on the server as soon as it has been recorded, so after
+  // STOP only the last one is left. The take goes up about once a second; a dropped take stops the work.
+  const PUSH_EVERY = 1.0;
+  function joined(chunks) {
+    const y = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+    let o = 0;
+    for (const c of chunks) { y.set(c, o); o += c.length; }
+    return y;
+  }
+  function openStream(r) {
+    if (!cfg.guided || Number(range.value) >= 1) return;
+    r.sent = 0; r.pushedLen = 0; r.stream = null; r.push = Promise.resolve();
+    r.streamReady = server.device_stream_open({rate: mic.rate, strength: Number(range.value), sampler,
+                                               no_limit: nolimit.checked, build: cfg.build})
+      .then((x) => {
+        if (x && x.error === 'stale') { r.stream = null; if (rec === r) { pauseListening(); reloadPage(x.message); } return; }
+        r.stream = (x && x.stream) || null;
+      })
+      .catch(() => { r.stream = null; });
+  }
+  function reloadPage(words) {               // the server was restarted with a newer version of this page
+    setState('idle', words || 'The app was updated. Reloading…', true);
+    setTimeout(() => location.reload(), 1500);
+  }
+  function pushStream(r) {
+    const upto = r.chunks.length, from = r.sent;
+    if (upto <= from) return;
+    r.sent = upto; r.pushedLen = r.len;
+    const pcm = toBase64(joined(r.chunks.slice(from, upto)));
+    r.push = r.push.then(() => r.streamReady).then(() => r.stream
+      ? server.device_stream_push({stream: r.stream, rate: mic ? mic.rate : 0, pcm}) : null)
+      .then((x) => {
+        if (x && x.ready && rec === r && state === 'listening')
+          say(listeningWords(r) + ' ' + x.ready + (x.ready === 1 ? ' section' : ' sections') + ' composed so far.');
+      })
+      .catch(() => {});
+  }
+  function dropStream(r) {
+    if (!r || !r.streamReady) return;
+    r.streamReady.then(() => { if (r.stream) server.device_stream_cancel({stream: r.stream}).catch(() => {}); });
   }
   async function startWaiting(words) {
-    try { await openMic(); } catch (e) { return micError(e); }
+    try { await readyMic(); } catch (e) { return micError(e); }
     rec = newRec(false);
     setState('waiting', words || 'Go ahead, I’m listening.');
   }
-  function pauseListening() {
-    rec = null;
-    if (!hands.checked) closeMic();
+  function pauseListening(keep) {            // keep: the take goes on to be composed (STOP)
+    if (!keep) dropStream(rec);
+    rec = null;                              // the microphone stays open; only the take ends
   }
   function quietTake() {
     if (hands.checked) startWaiting('I didn’t catch that. Go again whenever you’re ready.');
@@ -942,18 +1244,18 @@ DEVICE_JS = r"""
   function finishTake(why) {
     if (!rec || !mic) return;
     const r = rec, rate = mic.rate;
-    pauseListening();
+    pauseListening(true);
     let total = r.chunks.reduce((n, c) => n + c.length, 0);
     if (why === 'silence') total = Math.max(0, total - Math.floor(Math.max(0, r.quiet - 0.35) * rate));
-    if (!r.started || r.peak < -52 || total < 0.3 * rate) return quietTake();
-    const y = new Float32Array(total);
-    let o = 0;
-    for (const c of r.chunks) {
-      if (o >= total) break;
-      const n = Math.min(c.length, total - o);
-      y.set(c.subarray(0, n), o); o += n;
-    }
-    compose(toBase64(y), rate);
+    if (!r.started || r.peak < -52 || total < 0.3 * rate) { dropStream(r); return quietTake(); }
+    const y = joined(r.chunks).subarray(0, total);
+    if (!r.streamReady) return compose(toBase64(y), rate);
+    setState('thinking', 'Turning that into piano…');
+    const rest = joined(r.chunks.slice(r.sent));                  // what has not gone up yet
+    r.push.then(() => r.streamReady).then(() => {
+      if (r.stream) compose(toBase64(rest), rate, null, {stream: r.stream, total, full: y});
+      else compose(toBase64(y), rate);
+    });
   }
   function toBase64(f32) {
     const i16 = new Int16Array(f32.length);
@@ -968,11 +1270,12 @@ DEVICE_JS = r"""
   }
 
   // ---- composing -------------------------------------------------------------------------
-  async function compose(pcm, rate, again) {           // again: id of a kept piece whose take to use
+  async function compose(pcm, rate, again, stream) {   // again: id of a kept piece whose take to use;
+                                                       // stream: {stream, total, full} for a streamed take
     stopPlayback();
     invite = false;
     regenJob = !!again;
-    const take = !!pcm || regenJob;
+    const take = !!pcm || regenJob || !!stream;
     scratchJob = !take || Number(range.value) >= 1;
     thinkingWords = scratchJob ? 'Writing something new…' : regenJob ? 'Making your take again…' : 'Turning that into piano…';
     frac = 0; waitingStudio = false; attempt = 1; tries = 1;
@@ -981,8 +1284,12 @@ DEVICE_JS = r"""
     let r;
     try {
       r = await server.device_start({pcm: pcm || null, rate: rate || 0, again: again || null,
-                                     strength: take ? Number(range.value) : 1, sampler});
+                                     strength: take ? Number(range.value) : 1, sampler,
+                                     no_limit: nolimit.checked, build: cfg.build,
+                                     stream: stream ? stream.stream : null, total: stream ? stream.total : 0});
     } catch (e) { return failed(e); }
+    if (r && r.error === 'stale') return reloadPage(r.message);
+    if (r && r.error === 'stream_gone' && stream) return compose(toBase64(stream.full), rate);  // send it all
     if (!r || r.error) return (r && r.error === 'quiet') ? quietTake() : failed(r && r.message);
     job = r.job; seen = 0;
     if (r.picture) showSketch(r.picture, 'your take');
@@ -1007,6 +1314,13 @@ DEVICE_JS = r"""
       const wasWaiting = waitingStudio;
       waitingStudio = r.state === 'waiting';
       if (wasWaiting && !waitingStudio) say(thinkingWords);
+      const section = /^section (\d+) of (\d+)/.exec(r.message || '');   // a long take, made in sections
+      const ahead = /^(\d+) of (\d+) sections made while recording/.exec(r.message || '');
+      const finishing = /^finishing section (\d+) of (\d+)/.exec(r.message || '');
+      if (section && !waitingStudio) say(thinkingWords + ' Section ' + section[1] + ' of ' + section[2] + '.');
+      else if (ahead && !waitingStudio) say(thinkingWords + ' ' + ahead[1] + ' of ' + ahead[2] + ' sections were ready.');
+      else if (finishing && !waitingStudio)
+        say(thinkingWords + ' Finishing section ' + finishing[1] + ' of ' + finishing[2] + ', begun while you played.');
       if (r.preview) { showSketch(r.preview, 'sketch'); seen = r.preview_n; }
       updateStatus();
       setTimeout(() => poll(id), 250);
@@ -1148,7 +1462,10 @@ DEVICE_JS = r"""
     if (state === 'idle') { if (cfg.guided) startListening(); else compose(null); }
     else if (state === 'waiting') { if (rec) beginTake(); }
     else if (state === 'listening') finishTake('tap');
-    else if (state === 'thinking') cancelJob();
+    else if (state === 'thinking') {
+      // a press just after composing began was meant to end the take, not to cancel the piece
+      if (performance.now() - thinkingSince > CANCEL_GRACE_MS) cancelJob();
+    }
     else if (state === 'playing') stopAndRest();
   });
   playKey.addEventListener('click', () => togglePlay(cur()));
@@ -1299,5 +1616,13 @@ DEVICE_JS = r"""
     e.preventDefault();
     orb.click();
   });
+
+  // Open the microphone now, so it is warm before the first take. The browser may keep the audio context
+  // suspended until the first click or key press; it is started then. An error (blocked, no microphone) is
+  // shown only when LISTEN is pressed.
+  if (cfg.guided) openMic().catch(() => {});
+  const wakeMic = () => { if (mic && mic.ctx.state === 'suspended') mic.ctx.resume().catch(() => {}); };
+  document.addEventListener('pointerdown', wakeMic, true);
+  document.addEventListener('keydown', wakeMic, true);
 })();
 """

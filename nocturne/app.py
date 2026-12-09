@@ -147,7 +147,10 @@ def details_html(gen: Generation, saved: Path | None = None) -> str:
 
     extra = [("Model", gen.model_name)]
     if gen.input_cut_to:
-        extra.append(("Recording", f"cut to the first {gen.input_cut_to:.0f} s, the model's limit"))
+        extra.append(("Recording", f"cut to the first {gen.input_cut_to:.0f} s, the longest take used"))
+    if info.get("sections"):
+        extra.append(("Sections", f"{info.pop('sections')} of {float(info.pop('section_seconds', 0)):.1f} s, "
+                                  f"crossfaded over {float(info.pop('section_overlap_seconds', 0)):.1f} s"))
     if "alpha_bar_t0" in info:
         extra.append(("Signal kept, ᾱ(t₀)", f"{float(info.pop('alpha_bar_t0')):.3g}"))
     for k, v in info.items():
@@ -320,7 +323,7 @@ def build_app(studio: Studio, speaker: Speaker | None = None) -> gr.Blocks:
     with gr.Blocks(title="Noise to Nocturne") as demo:
         # ---------------------------------------------------------------- Device view
         with gr.Column(elem_id="nn-device-view"):
-            device_panel(DeviceBackend(studio, model_lock))
+            device_panel(DeviceBackend(studio, model_lock, check_build=True))
 
         # ---------------------------------------------------------------- Studio view
         with gr.Column(elem_id="nn-studio-view"):

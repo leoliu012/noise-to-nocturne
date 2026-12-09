@@ -10,8 +10,8 @@ import time
 import numpy as np
 from conftest import FakeModel, FakeSamplerModel
 
-from nocturne.device import CHANGE_WORDS, RETRIES, SCRATCH_WORDS, DeviceBackend, looks_empty
-from nocturne.engine import Studio
+from nocturne.device import CHANGE_WORDS, DEVICE_MAX_SECONDS, RETRIES, SCRATCH_WORDS, DeviceBackend, looks_empty
+from nocturne.engine import Request, Studio
 
 
 def pcm(y: np.ndarray) -> str:
@@ -43,7 +43,7 @@ def test_a_take_reaches_the_model_and_comes_back_for_the_browser(tmp_path):
     assert len(cfg["t0"]) == 101 and cfg["t0"][50] == 500 and cfg["t0"][100] == cfg["T"] == 1000
     assert len(cfg["change_words"]) == len(CHANGE_WORDS) and cfg["scratch_words"] == SCRATCH_WORDS
     assert cfg["samplers"] == [] and cfg["sampler"] is None      # FakeModel offers no choice
-    assert cfg["max_seconds"] < model.max_input_seconds
+    assert cfg["max_seconds"] == DEVICE_MAX_SECONDS == 30.0 and cfg["window_seconds"] == model.max_input_seconds
 
     r = backend.start({"pcm": pcm(tone()), "rate": 48000, "strength": 0.3})
     assert r["job"] and r["picture"].startswith("data:image/jpeg;base64,")
@@ -71,6 +71,96 @@ def test_something_new_comes_back_with_its_sound():
     assert backend.audio_of({"id": res["id"]})["audio"] == res["audio"]      # PLAY again, after a reload
     assert backend.audio_of({"id": "nope"})["audio"] is None
     assert not hasattr(backend, "play")
+
+
+def test_long_takes_stop_at_30_s_unless_no_limit_and_are_made_in_sections():
+    model = FakeModel(steps=2)                                          # 5 s window
+    backend = DeviceBackend(Studio(model, sessions_dir=None))
+    r = backend.start({"pcm": pcm(tone(40.0)), "rate": 48000, "strength": 0.5})
+    messages = set()
+    while True:
+        p = backend.poll({"job": r["job"], "seen": 0})
+        messages.add(p["message"])
+        if p["state"] not in ("waiting", "working"):
+            break
+        time.sleep(0.005)
+    res = p["result"]
+    assert abs(res["duration"] - DEVICE_MAX_SECONDS) < 0.05                 # cut at the 30 s cap
+    assert len(model.calls) == 7 and all(len(c["recording"]) == 5 * model.sample_rate for c in model.calls)
+
+    model.calls.clear()
+    r = backend.start({"pcm": pcm(tone(40.0)), "rate": 48000, "strength": 0.5, "no_limit": True})
+    res = wait(backend, r["job"])["result"]
+    assert abs(res["duration"] - 40.0) < 0.05 and len(model.calls) == 9    # the whole take, ceil(39.5 / 4.5)
+
+
+def stream_take(backend, y, rate=48000, strength=0.4, step=1.0):
+    """What the page does while LISTEN runs: open a stream, then send the take a second at a time."""
+    s = backend.stream_open({"rate": rate, "strength": strength})["stream"]
+    n = int(step * rate)
+    for i in range(0, len(y), n):
+        assert backend.stream_push({"stream": s, "rate": rate, "pcm": pcm(y[i:i + n])})["ok"]
+    return s
+
+
+def until(condition, seconds=10.0):
+    end = time.time() + seconds
+    while not condition():
+        assert time.time() < end, "timed out"
+        time.sleep(0.01)
+
+
+def test_sections_are_composed_while_recording_and_the_rest_after_stop():
+    model = FakeModel(steps=2)                                          # 5 s window: sections at 0, 4.5, 9, ... s
+    backend = DeviceBackend(Studio(model, sessions_dir=None))
+    y = tone(17.0)
+    s = stream_take(backend, y)
+    stream = backend.streams[s]
+    until(lambda: len(stream.done) == 3)                                # 0, 4.5 and 9 s fit in 17 s; 13.5 does not
+    assert len(model.calls) == 3
+    r = backend.start({"stream": s, "pcm": "", "rate": 48000, "total": len(y), "strength": 0.4})
+    done = wait(backend, r["job"])
+    assert done["state"] == "done" and abs(done["result"]["duration"] - 17.0) < 0.05
+    assert len(model.calls) == 4                                        # only the section ending at 17 s was left
+    assert [c["seed"] - stream.seed for c in model.calls] == [0, 1, 2, 3] and s not in backend.streams
+    # the same take composed after STOP in one go gives the same piece
+    whole = Studio(FakeModel(steps=2)).generate(
+        Request((48000, y), strength=0.4, seed=stream.seed, max_seconds=float("inf")))
+    assert np.allclose(backend.history[0]["audio"], whole.output_audio, atol=2e-3)
+
+
+def test_a_dropped_or_new_take_stops_composing_and_a_lost_stream_asks_for_the_whole_take():
+    model = FakeModel(steps=2)
+    backend = DeviceBackend(Studio(model, sessions_dir=None))
+    first = stream_take(backend, tone(3.0))
+    old = backend.streams[first]
+    second = backend.stream_open({"rate": 48000, "strength": 0.4})["stream"]     # LISTEN again
+    assert old.cancel.is_set() and first not in backend.streams and second in backend.streams
+    assert backend.stream_cancel({"stream": second})["ok"] and not backend.streams
+    assert backend.start({"stream": second, "pcm": "", "rate": 48000, "total": 1})["error"] == "stream_gone"
+    assert backend.stream_open({"rate": 48000, "strength": 1.0})["stream"] is None   # ALL NEW: nothing ahead
+
+
+def test_moving_the_slider_while_recording_composes_the_take_again():
+    model = FakeModel(steps=2)
+    backend = DeviceBackend(Studio(model, sessions_dir=None))
+    y = tone(12.0)
+    s = stream_take(backend, y, strength=0.4)
+    until(lambda: len(backend.streams[s].done) == 2)
+    model.calls.clear()
+    r = backend.start({"stream": s, "pcm": "", "rate": 48000, "total": len(y), "strength": 0.7})
+    assert wait(backend, r["job"])["state"] == "done"
+    assert len(model.calls) == 3 and all(c["strength"] == 0.7 for c in model.calls)
+
+
+def test_a_page_from_before_a_restart_is_told_to_reload():
+    backend = DeviceBackend(Studio(FakeModel(), sessions_dir=None), check_build=True)
+    build = backend.config()["build"]
+    old = backend.start({"pcm": pcm(tone()), "rate": 48000})                    # an old page sends no build
+    assert old["error"] == "stale" and "Reload" in old["message"]
+    assert backend.stream_open({"rate": 48000, "strength": 0.4, "build": "1-2"})["error"] == "stale"
+    r = backend.start({"pcm": pcm(tone()), "rate": 48000, "build": build})
+    assert wait(backend, r["job"])["state"] == "done"
 
 
 def test_silence_and_garbage_are_refused():
